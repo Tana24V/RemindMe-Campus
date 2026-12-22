@@ -75,6 +75,13 @@ var profileNameFeedback = "";
 var profileNameFeedbackType = "";
 var currentTheme = "dark";
 var accountEmail = "";
+var membershipStatus = null;
+var membershipRole = null;
+var pendingMembers = [];
+var pendingMembersLoaded = false;
+var pendingMembersLoading = false;
+var pendingMembersError = "";
+var pendingActionUserId = null;
 
 function applyTheme(theme) {
   if (["dark", "light", "auto"].indexOf(theme) < 0) theme = "dark";
@@ -464,10 +471,69 @@ async function signOutSupabase() {
     authMode = "login";
     state.profile = null;
     accountEmail = "";
+    membershipStatus = null;
+    membershipRole = null;
     render();
   } catch (error) {
     state.toast = "Logout gagal. Coba lagi.";
     render();
+  }
+}
+
+async function refreshMembershipApproval() {
+  try {
+    applyRemoteState(await RMCDB.sync());
+    render();
+  } catch (error) {
+    state.toast = "Status persetujuan belum dapat diperbarui. Coba lagi.";
+    render();
+  }
+}
+
+async function loadPendingMembers() {
+  if (
+    pendingMembersLoading ||
+    membershipStatus !== "approved" ||
+    membershipRole !== "admin" ||
+    !window.RMCDB ||
+    !RMCDB.isConfigured()
+  ) return;
+  pendingMembersLoading = true;
+  pendingMembersError = "";
+  render();
+  try {
+    pendingMembers = await RMCDB.listPendingMembers();
+    pendingMembersLoaded = true;
+  } catch (error) {
+    pendingMembersError = error && error.message
+      ? error.message
+      : "Permintaan anggota belum dapat dimuat.";
+  } finally {
+    pendingMembersLoading = false;
+    if ((location.hash || "#beranda") === "#kelas") render();
+  }
+}
+
+async function reviewPendingMember(userId, status) {
+  pendingActionUserId = userId;
+  try {
+    await RMCDB.reviewPendingMember(userId, status);
+    state.toast = status === "approved"
+      ? "Anggota berhasil disetujui."
+      : "Permintaan anggota ditolak.";
+    pendingMembersLoaded = false;
+    pendingMembersError = "";
+    pendingMembers = [];
+    render();
+    await loadPendingMembers();
+  } catch (error) {
+    state.toast = error && error.message
+      ? error.message
+      : "Status anggota belum dapat diperbarui.";
+    render();
+  } finally {
+    pendingActionUserId = null;
+    if ((location.hash || "#beranda") === "#kelas") render();
   }
 }
 
@@ -1620,6 +1686,54 @@ function renderJadwal() {
   return html;
 }
 
+function renderApprovalGate() {
+  var rejected = membershipStatus === "rejected";
+  return (
+    '<section class="card approval-gate" aria-labelledby="approvalGateTitle">' +
+    '<div class="settings-icon approval-gate-icon">' + ICON.lock + '</div>' +
+    '<h1 id="approvalGateTitle">Menunggu persetujuan Korti / Admin</h1>' +
+    '<p>' + (rejected
+      ? "Permintaan bergabung ke kelas ini ditolak. Hubungi admin kelas jika Anda merasa ini keliru."
+      : "Akun Anda sudah terdaftar. Beranda, Tugas, dan Jadwal akan terbuka setelah Korti atau Admin menyetujui permintaan Anda.") + '</p>' +
+    (!rejected
+      ? '<button type="button" class="btn-soft fx-btn" onclick="refreshMembershipApproval()">Periksa status</button>'
+      : "") +
+    '<button type="button" class="btn-danger fx-btn" onclick="signOutSupabase()">Keluar</button>' +
+    '</section>'
+  );
+}
+
+function renderPendingMembersSection() {
+  var html =
+    '<section class="section pending-approvals"><div class="section-head">' +
+    '<h3 class="section-title">Permintaan bergabung</h3>' +
+    '<button type="button" class="btn-text fx-btn" onclick="pendingMembersLoaded=false;pendingMembersError=\'\';loadPendingMembers()">Muat ulang</button></div>';
+  if (pendingMembersLoading && !pendingMembersLoaded) {
+    return html + '<div class="empty-state">Memuat permintaan anggota...</div></section>';
+  }
+  if (pendingMembersError) {
+    return html + '<div class="banner"><span>' + escapeHtml(pendingMembersError) + '</span></div></section>';
+  }
+  if (!pendingMembersLoaded || pendingMembers.length === 0) {
+    return html + '<div class="empty-state"><strong>Tidak ada permintaan</strong>Belum ada anggota yang menunggu persetujuan.</div></section>';
+  }
+  html += '<div class="stack">';
+  pendingMembers.forEach(function (member) {
+    var busy = pendingActionUserId !== null;
+    html +=
+      '<article class="card approval-request">' +
+      '<div><div class="item-title">' + escapeHtml(member.name) + '</div>' +
+      '<div class="item-meta">ID akun: ' + escapeHtml(member.userId) + '</div></div>' +
+      '<div class="approval-actions">' +
+      '<button type="button" class="btn-primary fx-btn"' + (busy ? ' disabled' : '') +
+      ' onclick="reviewPendingMember(\'' + escapeHtml(member.userId) + '\',\'approved\')">Setujui</button>' +
+      '<button type="button" class="btn-danger approval-reject fx-btn"' + (busy ? ' disabled' : '') +
+      ' onclick="reviewPendingMember(\'' + escapeHtml(member.userId) + '\',\'rejected\')">Tolak</button>' +
+      '</div></article>';
+  });
+  return html + '</div></section>';
+}
+
 function renderKelas() {
   var toastMsg = state.toast;
   state.toast = "";
@@ -1681,6 +1795,13 @@ function renderKelas() {
   });
   html += "</div></section>";
 
+  if (membershipStatus === "approved" && membershipRole === "admin") {
+    html += renderPendingMembersSection();
+    if (!pendingMembersLoaded && !pendingMembersLoading && !pendingMembersError) {
+      setTimeout(loadPendingMembers, 0);
+    }
+  }
+
   html +=
     '<div class="card settings-card">' +
     '<div class="settings-row">' +
@@ -1727,7 +1848,7 @@ function renderPengaturan() {
     '<div class="card settings-profile-card"><div class="row settings-profile-main">' +
     '<div class="avatar">' + escapeHtml(initialOf(state.profile.name)) + '</div>' +
     '<div class="flex-1"><div class="item-title">' + escapeHtml(state.profile.name) + '</div>' +
-    '<div class="item-meta">' + (state.profile.role === "korti" ? "Korti" : "Mahasiswa") + ' &middot; Kelas ' + escapeHtml(className) + '</div></div></div>' +
+    '<div class="item-meta">' + (membershipRole === "admin" ? "Admin" : state.profile.role === "korti" ? "Korti" : "Mahasiswa") + ' &middot; Kelas ' + escapeHtml(className) + '</div></div></div>' +
     '<div class="settings-profile-email"><span>Email terdaftar</span><strong>' + escapeHtml(email) + '</strong></div>' +
     '</div></section>' +
     '<section class="section"><h3 class="section-title">Nama panggilan</h3>' +
@@ -1955,6 +2076,22 @@ function render() {
     return;
   }
 
+  if (
+    window.RMCDB &&
+    RMCDB.isConfigured() &&
+    state.profile &&
+    membershipStatus !== "approved"
+  ) {
+    decorLayer.classList.add("is-onboarding");
+    content.classList.add("is-onboarding");
+    navWrap.style.display = "none";
+    navFade.style.display = "none";
+    bottomnav.innerHTML = "";
+    content.innerHTML = renderApprovalGate();
+    applyTheme(currentTheme);
+    return;
+  }
+
   if (!state.profile) {
     decorLayer.classList.add("is-onboarding");
     content.classList.add("is-onboarding");
@@ -2073,6 +2210,13 @@ function applyRemoteState(remote) {
     Number.isInteger(remote.memberCount) && remote.memberCount >= 0
       ? remote.memberCount
       : null;
+  membershipStatus = remote.status || null;
+  membershipRole = remote.role || null;
+  pendingMembers = [];
+  pendingMembersLoaded = false;
+  pendingMembersLoading = false;
+  pendingMembersError = "";
+  pendingActionUserId = null;
   var role =
     remote.role === "korti" || remote.role === "admin"
       ? "korti"

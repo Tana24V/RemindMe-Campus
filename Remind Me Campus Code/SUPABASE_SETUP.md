@@ -18,15 +18,15 @@
 3. Di SQL Editor, tambahkan user ke kelas menggunakan UUID kelas dan UUID user dari langkah sebelumnya. Pilih `korti` atau `admin` untuk pengelola:
 
    ```sql
-   insert into public.class_members (class_id, user_id, role)
-   values ('<UUID_KELAS>', '<UUID_USER>', 'korti');
+   insert into public.class_members (class_id, user_id, role, status)
+   values ('<UUID_KELAS>', '<UUID_USER>', 'korti', 'approved');
    ```
 
-Gunakan `admin` sebagai pengganti `korti` jika akun tersebut harus menjadi admin. Untuk anggota kelas biasa, gunakan role `member`:
+Untuk menggunakan approval gate, akun bootstrap harus memakai role `admin` dan status `approved`; role `korti` tetap dapat mengelola konten kelas tetapi tidak meninjau permintaan anggota. Anggota biasa sebaiknya mendaftar dan mengirim permintaan dari aplikasi; baris baru akan dibuat otomatis sebagai `member` berstatus `pending`. Jika perlu membuat permintaan lewat SQL:
 
 ```sql
-insert into public.class_members (class_id, user_id, role)
-values ('<UUID_KELAS>', '<UUID_USER>', 'member');
+insert into public.class_members (class_id, user_id, role, status)
+values ('<UUID_KELAS>', '<UUID_USER>', 'member', 'pending');
 ```
 
 ## 3. Isi konfigurasi lokal
@@ -59,7 +59,7 @@ Buka URL localhost yang ditampilkan server, misalnya `http://localhost:8000`. Ja
 - Pastikan role user tersedia di `public.class_members` untuk pasangan `class_id` dan `user_id` yang benar:
 
   ```sql
-  select class_id, user_id, role
+  select class_id, user_id, role, status
   from public.class_members
   where class_id = '<UUID_KELAS>'
     and user_id = '<UUID_USER>';

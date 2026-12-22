@@ -43,7 +43,7 @@
     return client;
   }
 
-  async function getContext(mustManage) {
+  async function getCurrentMembership() {
     var db = requireClient();
     var result = await db.auth.getUser();
     if (result.error) throw result.error;
@@ -52,20 +52,45 @@
 
     var membership = await db
       .from("class_members")
-      .select("role")
+      .select("role,status")
       .eq("class_id", classId)
       .eq("user_id", user.id)
       .maybeSingle();
     if (membership.error) throw membership.error;
-    if (!membership.data) throw new Error("Akun ini belum menjadi anggota kelas.");
+    if (membership.data) {
+      return { db: db, user: user, role: membership.data.role, status: membership.data.status };
+    }
+    var created = await db
+      .from("class_members")
+      .insert({ class_id: classId, user_id: user.id, role: "member", status: "pending" })
+      .select("role,status")
+      .single();
+    if (created.error) {
+      var retry = await db
+        .from("class_members")
+        .select("role,status")
+        .eq("class_id", classId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (retry.error || !retry.data) throw created.error;
+      return { db: db, user: user, role: retry.data.role, status: retry.data.status };
+    }
+    return { db: db, user: user, role: created.data.role, status: created.data.status };
+  }
+
+  async function getContext(mustManage) {
+    var context = await getCurrentMembership();
+    if (context.status !== "approved") {
+      throw new Error("Akun ini belum disetujui sebagai anggota kelas.");
+    }
     if (
       mustManage &&
-      membership.data.role !== "korti" &&
-      membership.data.role !== "admin"
+      context.role !== "korti" &&
+      context.role !== "admin"
     ) {
       throw new Error("Hanya korti atau admin kelas yang dapat mengubah data.");
     }
-    return { db: db, user: user, role: membership.data.role };
+    return context;
   }
 
   async function authorizeWrite() {
@@ -151,7 +176,8 @@
       var result = await db
         .from("class_members")
         .select("user_id", { count: "exact", head: true })
-        .eq("class_id", classId);
+        .eq("class_id", classId)
+        .eq("status", "approved");
       if (result.error) throw result.error;
       return Number.isInteger(result.count) && result.count >= 0
         ? result.count
@@ -164,7 +190,26 @@
 
   async function sync() {
     if (!isConfigured()) return null;
-    var context = await getContext(false);
+    var context = await getCurrentMembership();
+    if (context.status !== "approved") {
+      var ownProfile = await context.db
+        .from("profiles")
+        .select("display_name")
+        .eq("id", context.user.id)
+        .maybeSingle();
+      if (ownProfile.error) throw ownProfile.error;
+      return {
+        user: context.user,
+        role: context.role,
+        status: context.status,
+        name: (ownProfile.data && ownProfile.data.display_name) || "",
+        className: "",
+        memberCount: null,
+        tasks: [],
+        schedule: [],
+        subjects: [],
+      };
+    }
     var tables = await Promise.all([
       context.db.from("assignments").select("*").eq("class_id", classId).is("deleted_at", null).order("due_at"),
       context.db.from("class_schedules").select("*").eq("class_id", classId).is("deleted_at", null),
@@ -179,6 +224,7 @@
     return {
       user: context.user,
       role: context.role,
+      status: context.status,
       name: (tables[3].data && tables[3].data.display_name) || "",
       className: (tables[4].data && tables[4].data.name) || "",
       memberCount: tables[5],
@@ -186,6 +232,58 @@
       schedule: tables[1].data.map(mapSchedule),
       subjects: tables[2].data.map(mapSubject),
     };
+  }
+
+  async function listPendingMembers() {
+    var context = await getContext(false);
+    if (context.role !== "admin") {
+      throw new Error("Hanya admin kelas yang dapat meninjau permintaan anggota.");
+    }
+    var members = await context.db
+      .from("class_members")
+      .select("user_id,role,status,joined_at")
+      .eq("class_id", classId)
+      .eq("status", "pending")
+      .order("joined_at", { ascending: true });
+    if (members.error) throw members.error;
+    if (!members.data.length) return [];
+
+    var userIds = members.data.map(function (member) { return member.user_id; });
+    var profiles = await context.db
+      .from("profiles")
+      .select("id,display_name")
+      .in("id", userIds);
+    if (profiles.error) throw profiles.error;
+    var names = {};
+    profiles.data.forEach(function (profile) { names[profile.id] = profile.display_name; });
+    return members.data.map(function (member) {
+      return {
+        userId: member.user_id,
+        name: names[member.user_id] || "Anggota baru",
+        joinedAt: member.joined_at,
+      };
+    });
+  }
+
+  async function reviewPendingMember(userId, status) {
+    if (status !== "approved" && status !== "rejected") {
+      throw new Error("Status persetujuan tidak valid.");
+    }
+    var context = await getContext(false);
+    if (context.role !== "admin") {
+      throw new Error("Hanya admin kelas yang dapat meninjau permintaan anggota.");
+    }
+    var result = await context.db
+      .from("class_members")
+      .update({ status: status })
+      .eq("class_id", classId)
+      .eq("user_id", userId)
+      .eq("status", "pending")
+      .select("user_id,status")
+      .maybeSingle();
+    if (result.error) throw result.error;
+    if (!result.data) throw new Error("Permintaan sudah ditinjau atau tidak ditemukan.");
+    return result.data;
   }
 
   function taskValues(input, userId) {
@@ -341,6 +439,8 @@
     authorizeWrite: authorizeWrite,
     getSession: getSession,
     sync: sync,
+    listPendingMembers: listPendingMembers,
+    reviewPendingMember: reviewPendingMember,
     updateDisplayName: updateDisplayName,
     saveTask: saveTask,
     deleteTask: function (id) { return softDelete("assignments", id); },
