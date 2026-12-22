@@ -7,6 +7,8 @@ var ICON = {
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.5v3M16 3.5v3"/></svg>',
   kelas:
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3 2.4-5.2 5.5-5.2s5.5 2.2 5.5 5.2"/><circle cx="16.8" cy="9.5" r="2.3"/><path d="M15.8 14.3c2.4.3 4.2 2 4.7 5.2"/></svg>',
+  settings:
+    '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 0 0-1.72.53l-.05.06h-3.4l-.05-.07a1.7 1.7 0 0 0-1.72-.52l-.08.02-1.7-2.94.06-.06A1.7 1.7 0 0 0 9.7 15l-.02-.08-2.94-1.7.02-.08a1.7 1.7 0 0 0-.53-1.72l-.06-.05v-3.4l.07-.05a1.7 1.7 0 0 0 .52-1.72l-.02-.08 2.94-1.7.06.06a1.7 1.7 0 0 0 1.88.34l.08-.02 1.7-2.94.08.02a1.7 1.7 0 0 0 1.72-.53l.05-.06h3.4l.05.07a1.7 1.7 0 0 0 1.72.52l.08-.02 1.7 2.94-.06.06A1.7 1.7 0 0 0 21.3 7l.02.08 2.94 1.7-.02.08a1.7 1.7 0 0 0 .53 1.72l.06.05v3.4l-.07.05a1.7 1.7 0 0 0-.52 1.72z" transform="translate(-2.3 -2.3) scale(.88)"/></svg>',
   lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/></svg>',
   bell: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>',
   plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -60,10 +62,46 @@ var MONTH_LONG = [
 ];
 var DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 var lastRenderedHash = null;
+var authRequired = false;
+var authMode = "login";
+var authPendingEmail = "";
+var authVerifyType = "signup";
+var supabaseSessionActive = false;
+var authError = "";
+var authNotice = "";
+var localDemoOnboarding = false;
+var profileNameDraft = null;
+var profileNameFeedback = "";
+var profileNameFeedbackType = "";
+var currentTheme = "dark";
+var accountEmail = "";
+
+function applyTheme(theme) {
+  if (["dark", "light", "auto"].indexOf(theme) < 0) theme = "dark";
+  currentTheme = theme;
+  var resolvedTheme = theme;
+  if (theme === "auto") {
+    resolvedTheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+  document.documentElement.setAttribute("data-theme", resolvedTheme);
+  document.documentElement.style.colorScheme = resolvedTheme;
+  var themeColor = document.getElementById("appThemeColor");
+  if (themeColor) themeColor.content = resolvedTheme === "dark" ? "#121314" : "#f3f3f2";
+  try { localStorage.setItem("rmc_theme", theme); } catch (error) {}
+}
+
+function setTheme(theme) {
+  applyTheme(theme);
+  render();
+}
 
 function defaultState() {
   return {
     profile: null,
+    className: "",
+    memberCount: null,
     reminder: true,
     filter: "semua",
     editingId: null,
@@ -214,11 +252,44 @@ if (!state.schedule) state.schedule = defaultState().schedule;
 if (state.editingScheduleId === undefined) state.editingScheduleId = null;
 if (!state.subjects) state.subjects = defaultState().subjects;
 if (state.editingSubjectId === undefined) state.editingSubjectId = null;
+if (typeof state.className !== "string") state.className = "";
+if (!Number.isInteger(state.memberCount) || state.memberCount < 0) {
+  state.memberCount = null;
+}
+
+function getClassName(fallback) {
+  return state.className.trim() || fallback;
+}
+
+function getClassSyncLabel() {
+  var className = getClassName("");
+  return className
+    ? escapeHtml(className) + " &middot; Sinkron Otomatis"
+    : "Sinkron Otomatis Kelas";
+}
 
 function save() {
   try {
     localStorage.setItem("rmc_state_v1", JSON.stringify(state));
-  } catch (e) {}
+  } catch (e) {
+    console.error("Gagal menyimpan state lokal.", e);
+  }
+}
+
+async function ensureCanManageData() {
+  if (window.RMCDB && RMCDB.isConfigured()) {
+    await RMCDB.authorizeWrite();
+    return;
+  }
+  if (!state.profile || state.profile.role !== "korti") {
+    throw new Error("Hanya korti atau admin kelas yang dapat mengubah data.");
+  }
+}
+
+function showMutationError(error, route) {
+  state.toast = error && error.message ? error.message : "Perubahan gagal disimpan.";
+  location.hash = route;
+  render();
 }
 
 function submitOnboarding(ev) {
@@ -226,10 +297,220 @@ function submitOnboarding(ev) {
   var f = ev.target;
   var name = f.obName.value.trim();
   var role = f.obRole.value;
-  if (!name) return;
+  if (!name || (role !== "mahasiswa" && role !== "korti")) return;
+  localDemoOnboarding = false;
   state.profile = { name: name, role: role };
   save();
   lastRenderedHash = null;
+  render();
+}
+
+async function submitSupabaseLogin(ev) {
+  ev.preventDefault();
+  if (blockUnconfiguredAuthSubmit()) return;
+  var form = ev.target;
+  var button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  authPendingEmail = form.authEmail.value.trim();
+  authError = "";
+  authNotice = "";
+  try {
+    await RMCDB.signIn(authPendingEmail, form.authPassword.value);
+    supabaseSessionActive = true;
+    var remote = await RMCDB.sync();
+    applyRemoteState(remote);
+    authRequired = false;
+    authMode = "login";
+    if (!location.hash) location.hash = "#beranda";
+    render();
+  } catch (error) {
+    authRequired = true;
+    state.profile = null;
+    authError = "Email atau kata sandi tidak valid, atau akun belum memiliki akses kelas.";
+    render();
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function setAuthMode(mode) {
+  if (["login", "register", "verify", "forgot", "reset"].indexOf(mode) < 0) {
+    return;
+  }
+  authMode = mode;
+  authError = "";
+  authNotice = "";
+  render();
+}
+
+async function submitSupabaseRegister(ev) {
+  ev.preventDefault();
+  if (blockUnconfiguredAuthSubmit()) return;
+  var form = ev.target;
+  var button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  authPendingEmail = form.authEmail.value.trim();
+  authError = "";
+  authNotice = "";
+  try {
+    await RMCDB.signUp(
+      authPendingEmail,
+      form.authPassword.value,
+      form.authName.value.trim(),
+    );
+    authVerifyType = "signup";
+    authMode = "verify";
+    authNotice = "Jika pendaftaran dapat diproses, kode verifikasi akan dikirim.";
+  } catch (error) {
+    authError = "Pendaftaran gagal. Periksa nama, email, dan ketentuan kata sandi.";
+  } finally {
+    if (button) button.disabled = false;
+    render();
+  }
+}
+
+async function submitSupabaseForgot(ev) {
+  ev.preventDefault();
+  if (blockUnconfiguredAuthSubmit()) return;
+  var form = ev.target;
+  var button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  authPendingEmail = form.authEmail.value.trim();
+  authError = "";
+  authNotice = "";
+  try {
+    await RMCDB.sendPasswordReset(authPendingEmail);
+    authVerifyType = "recovery";
+    authMode = "verify";
+    authNotice = "Jika email dapat dipulihkan, kode verifikasi akan dikirim.";
+  } catch (error) {
+    authError = "Permintaan belum dapat diproses. Coba lagi nanti.";
+  } finally {
+    if (button) button.disabled = false;
+    render();
+  }
+}
+
+async function submitSupabaseVerify(ev) {
+  ev.preventDefault();
+  if (blockUnconfiguredAuthSubmit()) return;
+  var form = ev.target;
+  var button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  authError = "";
+  authNotice = "";
+  try {
+    await RMCDB.verifyEmailOtp(authPendingEmail, form.authToken.value.trim(), authVerifyType);
+    supabaseSessionActive = true;
+    if (authVerifyType === "signup") {
+      try {
+        applyRemoteState(await RMCDB.sync());
+        authRequired = false;
+        state.toast = "Email berhasil diverifikasi.";
+        if (!location.hash) location.hash = "#beranda";
+      } catch (error) {
+        authRequired = true;
+        state.profile = null;
+        authMode = "login";
+        authError = "Email terverifikasi. Akun belum memiliki akses kelas; hubungi pengelola kelas.";
+      }
+    } else {
+      authMode = "reset";
+      authNotice = "Email terverifikasi. Silakan buat kata sandi baru.";
+    }
+  } catch (error) {
+    authError = "Kode verifikasi tidak valid atau sudah kedaluwarsa.";
+  } finally {
+    if (button) button.disabled = false;
+    render();
+  }
+}
+
+async function submitSupabaseReset(ev) {
+  ev.preventDefault();
+  if (blockUnconfiguredAuthSubmit()) return;
+  var form = ev.target;
+  var button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  authError = "";
+  authNotice = "";
+  try {
+    await RMCDB.updatePassword(form.authPassword.value);
+    authMode = "login";
+    authRequired = true;
+    state.profile = null;
+    authNotice = "Kata sandi diperbarui. Silakan masuk dengan kata sandi baru.";
+    try {
+      await RMCDB.signOut();
+      supabaseSessionActive = false;
+    } catch (error) {
+      supabaseSessionActive = true;
+    }
+  } catch (error) {
+    authError = "Kata sandi belum dapat diperbarui. Ulangi proses lupa sandi.";
+  } finally {
+    if (button) button.disabled = false;
+    render();
+  }
+}
+
+async function signOutSupabase() {
+  try {
+    await RMCDB.signOut();
+    supabaseSessionActive = false;
+    authRequired = true;
+    authError = "";
+    authNotice = "";
+    authMode = "login";
+    state.profile = null;
+    accountEmail = "";
+    render();
+  } catch (error) {
+    state.toast = "Logout gagal. Coba lagi.";
+    render();
+  }
+}
+
+async function submitDisplayNameUpdate(ev) {
+  ev.preventDefault();
+  var form = ev.target;
+  var newName = form.displayName.value.trim();
+  profileNameDraft = newName;
+  profileNameFeedback = "";
+  profileNameFeedbackType = "";
+
+  if (!newName) {
+    profileNameFeedback = "Nama panggilan tidak boleh kosong.";
+    profileNameFeedbackType = "error";
+    render();
+    return;
+  }
+
+  var button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  try {
+    if (window.RMCDB && RMCDB.isConfigured()) {
+      var result = await RMCDB.updateDisplayName(newName);
+      state.profile.name = result.name;
+      profileNameFeedback = result.metadataUpdated
+        ? "Nama panggilan berhasil diperbarui."
+        : "Nama berhasil disimpan, tetapi metadata akun tidak tersinkron: " +
+          result.metadataError;
+      profileNameFeedbackType = result.metadataUpdated ? "success" : "warning";
+    } else {
+      state.profile.name = newName;
+      profileNameFeedback = "Nama panggilan berhasil diperbarui.";
+      profileNameFeedbackType = "success";
+    }
+    profileNameDraft = state.profile.name;
+    save();
+  } catch (error) {
+    profileNameFeedback =
+      error && error.message
+        ? "Nama panggilan gagal diperbarui: " + error.message
+        : "Nama panggilan gagal diperbarui. Coba lagi.";
+    profileNameFeedbackType = "error";
+  }
   render();
 }
 
@@ -394,7 +675,7 @@ function progressRing(done, total, size) {
   );
 }
 
-function saveTask(ev) {
+async function saveTask(ev) {
   ev.preventDefault();
   var f = ev.target;
   var subject = f.mk.value.trim(),
@@ -404,53 +685,68 @@ function saveTask(ev) {
     time = f.jam.value,
     link = f.link.value.trim();
   if (!judul || !date || !time) return;
-  if (state.editingId) {
-    var t = state.tasks.find(function (t) {
-      return t.id === state.editingId;
-    });
-    if (t) {
-      t.subject = judul;
-      t.dosen = dosen || subjectOf(subject).dosen;
-      t.date = date;
-      t.time = time;
-      t.link = link || "https://lms.kampus.ac.id";
-      t.matkul = subject;
-    }
-    state.toast = 'Tugas "' + judul + '" berhasil diperbarui.';
-    state.editingId = null;
-  } else {
-    var id = state.tasks.length
-      ? Math.max.apply(
-          null,
-          state.tasks.map(function (t) {
-            return t.id;
-          }),
-        ) + 1
-      : 1;
-    state.tasks.push({
-      id: id,
+  try {
+    await ensureCanManageData();
+    var oldTask = state.editingId
+      ? state.tasks.find(function (item) {
+          return item.id === state.editingId;
+        })
+      : null;
+    if (state.editingId && !oldTask) throw new Error("Tugas yang diedit tidak ditemukan.");
+    var task = {
       subject: judul,
       dosen: dosen || subjectOf(subject).dosen,
       date: date,
       time: time,
       link: link || "https://lms.kampus.ac.id",
-      done: false,
+      done: oldTask ? oldTask.done : false,
       matkul: subject,
-    });
-    state.toast = 'Tugas "' + judul + '" tersimpan & tersinkron ke kelas.';
+    };
+    var savedTask;
+    if (window.RMCDB && RMCDB.isConfigured()) {
+      savedTask = await RMCDB.saveTask(task, state.editingId);
+    } else if (state.editingId) {
+      task.id = oldTask.id;
+      savedTask = task;
+    } else {
+      task.id = state.tasks.length
+        ? Math.max.apply(null, state.tasks.map(function (item) { return item.id; })) + 1
+        : 1;
+      savedTask = task;
+    }
+
+    if (state.editingId) {
+      var taskIndex = state.tasks.findIndex(function (item) {
+        return item.id === state.editingId;
+      });
+      if (taskIndex >= 0 && savedTask) state.tasks[taskIndex] = savedTask;
+      state.toast = 'Tugas "' + judul + '" berhasil diperbarui.';
+      state.editingId = null;
+    } else if (savedTask) {
+      state.tasks.push(savedTask);
+      state.toast = 'Tugas "' + judul + '" tersimpan & tersinkron ke kelas.';
+    }
+    save();
+    location.hash = "#tugas";
+  } catch (error) {
+    showMutationError(error, "#tugas");
   }
-  save();
-  location.hash = "#tugas";
 }
 
-function deleteTask(id) {
-  state.tasks = state.tasks.filter(function (t) {
-    return t.id !== id;
-  });
-  state.editingId = null;
-  state.toast = "Tugas berhasil dihapus.";
-  save();
-  location.hash = "#tugas";
+async function deleteTask(id) {
+  try {
+    await ensureCanManageData();
+    if (window.RMCDB && RMCDB.isConfigured()) await RMCDB.deleteTask(id);
+    state.tasks = state.tasks.filter(function (t) {
+      return t.id !== id;
+    });
+    state.editingId = null;
+    state.toast = "Tugas berhasil dihapus.";
+    save();
+    location.hash = "#tugas";
+  } catch (error) {
+    showMutationError(error, "#tugas");
+  }
 }
 
 function editTask(id) {
@@ -458,7 +754,7 @@ function editTask(id) {
   location.hash = "#tambah";
 }
 
-function saveSchedule(ev) {
+async function saveSchedule(ev) {
   ev.preventDefault();
   var f = ev.target;
   var day = f.hari.value,
@@ -468,53 +764,70 @@ function saveSchedule(ev) {
     dosen = f.dosen.value.trim(),
     room = f.ruang.value.trim();
   if (!subject || !start || !end) return;
-  if (state.editingScheduleId) {
-    var c = state.schedule.find(function (c) {
-      return c.id === state.editingScheduleId;
-    });
-    if (c) {
-      c.day = day;
-      c.start = start;
-      c.end = end;
-      c.subject = subject;
-      c.dosen = dosen;
-      c.room = room;
-    }
-    state.toast = 'Jadwal "' + subject + '" berhasil diperbarui.';
-    state.editingScheduleId = null;
-  } else {
-    var id = state.schedule.length
-      ? Math.max.apply(
-          null,
-          state.schedule.map(function (c) {
-            return c.id;
-          }),
-        ) + 1
-      : 1;
-    state.schedule.push({
-      id: id,
+  try {
+    await ensureCanManageData();
+    var schedule = {
       day: day,
       start: start,
       end: end,
       subject: subject,
       dosen: dosen,
       room: room,
-    });
-    state.toast = 'Jadwal "' + subject + '" tersimpan & tersinkron ke kelas.';
+    };
+    var savedSchedule;
+    var oldSchedule = state.editingScheduleId
+      ? state.schedule.find(function (item) {
+          return item.id === state.editingScheduleId;
+        })
+      : null;
+    if (state.editingScheduleId && !oldSchedule) {
+      throw new Error("Jadwal yang diedit tidak ditemukan.");
+    }
+    if (window.RMCDB && RMCDB.isConfigured()) {
+      savedSchedule = await RMCDB.saveSchedule(schedule, state.editingScheduleId);
+    } else if (state.editingScheduleId) {
+      schedule.id = oldSchedule.id;
+      savedSchedule = schedule;
+    } else {
+      schedule.id = state.schedule.length
+        ? Math.max.apply(null, state.schedule.map(function (item) { return item.id; })) + 1
+        : 1;
+      savedSchedule = schedule;
+    }
+
+    if (state.editingScheduleId) {
+      var scheduleIndex = state.schedule.findIndex(function (item) {
+        return item.id === state.editingScheduleId;
+      });
+      if (scheduleIndex >= 0 && savedSchedule) state.schedule[scheduleIndex] = savedSchedule;
+      state.toast = 'Jadwal "' + subject + '" berhasil diperbarui.';
+      state.editingScheduleId = null;
+    } else if (savedSchedule) {
+      state.schedule.push(savedSchedule);
+      state.toast = 'Jadwal "' + subject + '" tersimpan & tersinkron ke kelas.';
+    }
+    state.selectedDay = day;
+    save();
+    location.hash = "#jadwal";
+  } catch (error) {
+    showMutationError(error, "#jadwal");
   }
-  state.selectedDay = day;
-  save();
-  location.hash = "#jadwal";
 }
 
-function deleteSchedule(id) {
-  state.schedule = state.schedule.filter(function (c) {
-    return c.id !== id;
-  });
-  state.editingScheduleId = null;
-  state.toast = "Jadwal berhasil dihapus.";
-  save();
-  location.hash = "#jadwal";
+async function deleteSchedule(id) {
+  try {
+    await ensureCanManageData();
+    if (window.RMCDB && RMCDB.isConfigured()) await RMCDB.deleteSchedule(id);
+    state.schedule = state.schedule.filter(function (c) {
+      return c.id !== id;
+    });
+    state.editingScheduleId = null;
+    state.toast = "Jadwal berhasil dihapus.";
+    save();
+    location.hash = "#jadwal";
+  } catch (error) {
+    showMutationError(error, "#jadwal");
+  }
 }
 
 function editSchedule(id) {
@@ -522,47 +835,68 @@ function editSchedule(id) {
   location.hash = "#jadwalform";
 }
 
-function saveSubject(ev) {
+async function saveSubject(ev) {
   ev.preventDefault();
   var f = ev.target;
   var name = f.mk.value.trim(),
     dosen = f.dosen.value.trim();
   if (!name) return;
-  if (state.editingSubjectId) {
-    var s = state.subjects.find(function (s) {
-      return s.id === state.editingSubjectId;
-    });
-    if (s) {
-      s.name = name;
-      s.dosen = dosen;
+  try {
+    await ensureCanManageData();
+    var subject = { name: name, dosen: dosen };
+    var savedSubject;
+    var oldSubject = state.editingSubjectId
+      ? state.subjects.find(function (item) {
+          return item.id === state.editingSubjectId;
+        })
+      : null;
+    if (state.editingSubjectId && !oldSubject) {
+      throw new Error("Mata kuliah yang diedit tidak ditemukan.");
     }
-    state.toast = 'Mata kuliah "' + name + '" berhasil diperbarui.';
-    state.editingSubjectId = null;
-  } else {
-    var id = state.subjects.length
-      ? Math.max.apply(
-          null,
-          state.subjects.map(function (s) {
-            return s.id;
-          }),
-        ) + 1
-      : 1;
-    state.subjects.push({ id: id, name: name, dosen: dosen });
-    state.toast =
-      'Mata kuliah "' + name + '" ditambahkan & tersinkron ke kelas.';
+    if (window.RMCDB && RMCDB.isConfigured()) {
+      savedSubject = await RMCDB.saveSubject(subject, state.editingSubjectId);
+    } else if (state.editingSubjectId) {
+      subject.id = oldSubject.id;
+      savedSubject = subject;
+    } else {
+      subject.id = state.subjects.length
+        ? Math.max.apply(null, state.subjects.map(function (item) { return item.id; })) + 1
+        : 1;
+      savedSubject = subject;
+    }
+
+    if (state.editingSubjectId) {
+      var subjectIndex = state.subjects.findIndex(function (item) {
+        return item.id === state.editingSubjectId;
+      });
+      if (subjectIndex >= 0 && savedSubject) state.subjects[subjectIndex] = savedSubject;
+      state.toast = 'Mata kuliah "' + name + '" berhasil diperbarui.';
+      state.editingSubjectId = null;
+    } else if (savedSubject) {
+      state.subjects.push(savedSubject);
+      state.toast = 'Mata kuliah "' + name + '" ditambahkan & tersinkron ke kelas.';
+    }
+    save();
+    location.hash = "#kelas";
+  } catch (error) {
+    showMutationError(error, "#kelas");
   }
-  save();
-  location.hash = "#kelas";
 }
 
-function deleteSubject(id) {
-  state.subjects = state.subjects.filter(function (s) {
-    return s.id !== id;
-  });
-  state.editingSubjectId = null;
-  state.toast = "Mata kuliah berhasil dihapus.";
-  save();
-  location.hash = "#kelas";
+async function deleteSubject(id) {
+  try {
+    await ensureCanManageData();
+    if (window.RMCDB && RMCDB.isConfigured()) await RMCDB.deleteSubject(id);
+    state.subjects = state.subjects.filter(function (s) {
+      return s.id !== id;
+    });
+    state.editingSubjectId = null;
+    state.toast = "Mata kuliah berhasil dihapus.";
+    save();
+    location.hash = "#kelas";
+  } catch (error) {
+    showMutationError(error, "#kelas");
+  }
 }
 
 function editSubject(id) {
@@ -596,16 +930,21 @@ function radioOption(name, value, title, desc, checked) {
 }
 
 function renderOnboarding() {
+  var toastMsg = state.toast || getSupabaseAvailabilityMessage();
+  state.toast = "";
   return (
     '<div class="onboarding view-enter">' +
     '<div class="ob-hero">' +
     '<div class="ob-logo">' +
     ICON.cap +
     "</div>" +
-    '<span class="ob-chip">Kelas SI 3A &middot; Sinkron Otomatis</span>' +
+    '<span class="ob-chip">' +
+    getClassSyncLabel() +
+    "</span>" +
     "<h1>Satu tempat tenang untuk kuliahmu</h1>" +
     "<p>Pantau tenggat LMS, jadwal harian, dan info kelas tanpa tenggelam di grup chat.</p>" +
     "</div>" +
+    renderBanner(toastMsg) +
     '<div class="card ob-card">' +
     '<form class="form-stack" onsubmit="submitOnboarding(event)">' +
     '<div class="group">' +
@@ -631,7 +970,176 @@ function renderOnboarding() {
     ) +
     "</div></div>" +
     '<button type="submit" class="btn-primary fx-btn">Masuk ke Beranda</button>' +
-    "</form></div></div>"
+    "</form>" +
+    '<button type="button" class="btn-text fx-btn" onclick="returnToAuth()">Kembali ke Masuk / Daftar</button>' +
+    "</div></div>"
+  );
+}
+
+function blockUnconfiguredAuthSubmit() {
+  if (window.RMCDB && RMCDB.isConfigured()) return false;
+  authError = "Supabase belum dikonfigurasi. Formulir belum dapat dikirim.";
+  authNotice = "";
+  render();
+  return true;
+}
+
+function enterLocalDemoOnboarding() {
+  localDemoOnboarding = true;
+  authError = "";
+  authNotice = "";
+  state.toast = "";
+  render();
+}
+
+function returnToAuth() {
+  localDemoOnboarding = false;
+  authMode = "login";
+  authError = "";
+  authNotice = "";
+  render();
+}
+
+function getSupabaseAvailabilityMessage() {
+  var config = window.RMC_SUPABASE_CONFIG || {};
+  var url = String(config.url || "").trim();
+  var anonKey = String(config.anonKey || "").trim();
+  var classId = String(config.classId || "").trim();
+  var missingFields = [];
+
+  if (!url) missingFields.push("url");
+  if (!anonKey) missingFields.push("anonKey");
+  if (!classId) missingFields.push("classId");
+  if (missingFields.length) {
+    var missingList = missingFields.join(", ");
+    return missingFields.length === 3
+      ? "Mode lokal/offline — Supabase belum dikonfigurasi. Field kosong: " +
+          missingList +
+          "."
+      : "Konfigurasi Supabase belum lengkap. Field kosong: " +
+          missingList +
+          ". Mode lokal/offline aktif.";
+  }
+
+  var error =
+    window.RMCDB &&
+    typeof RMCDB.getConfigError === "function" &&
+    RMCDB.getConfigError();
+  if (window.RMC_SUPABASE_SDK_ERROR) {
+    error = "SDK Supabase gagal dimuat.";
+  }
+  if (!error && (!window.RMCDB || !RMCDB.isConfigured())) {
+    error = "Client Supabase tidak tersedia.";
+  }
+  return error
+    ? "Supabase belum siap: " + error + " Mode lokal/offline aktif."
+    : "";
+}
+
+function renderAuthView() {
+  var configured = Boolean(window.RMCDB && RMCDB.isConfigured());
+  var message =
+    authError ||
+    authNotice ||
+    state.toast ||
+    (configured ? "" : getSupabaseAvailabilityMessage());
+  state.toast = "";
+  var authTabs = [
+    ["login", "Masuk"],
+    ["register", "Daftar"],
+  ];
+  var tabSwitcher =
+    '<div class="segmented" role="tablist" aria-label="Autentikasi" style="width: 100%; box-sizing: border-box; grid-template-columns: repeat(2, 1fr);">' +
+    authTabs
+      .map(function (tab) {
+        return (
+          '<button type="button" role="tab" aria-selected="' +
+          (authMode === tab[0]) +
+          '" class="seg-btn fx-btn' +
+          (authMode === tab[0] ? " active" : "") +
+          '" style="min-width: 0;" onclick="setAuthMode(\'' +
+          tab[0] +
+          "')\">" +
+          tab[1] +
+          "</button>"
+        );
+      })
+      .join("") +
+    "</div>";
+  var emailField =
+    '<div class="group"><label for="authEmail">Email</label><input id="authEmail" name="authEmail" class="field" type="email" autocomplete="email" required value="' +
+    escapeHtml(authPendingEmail) +
+    '"></div>';
+  var form;
+
+  if (authMode === "register") {
+    form =
+      '<form class="form-stack" onsubmit="submitSupabaseRegister(event)">' +
+      '<div class="group"><label for="authName">Nama panggilan</label><input id="authName" name="authName" class="field" type="text" autocomplete="name" required maxlength="100"></div>' +
+      emailField +
+      '<div class="group"><label for="authPassword">Password</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
+      '<button type="submit" class="btn-primary fx-btn">Daftar &amp; Kirim Kode</button></form>';
+  } else if (authMode === "verify") {
+    form =
+      '<form class="form-stack" onsubmit="submitSupabaseVerify(event)">' +
+      '<p class="item-meta">Masukkan kode 6 digit yang dikirim ke ' +
+      escapeHtml(authPendingEmail) +
+      ".</p>" +
+      '<div class="group"><label for="authToken">Kode verifikasi</label><input id="authToken" name="authToken" class="field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" minlength="6" required></div>' +
+      '<button type="submit" class="btn-primary fx-btn">Verifikasi kode</button></form>';
+  } else if (authMode === "forgot") {
+    form =
+      '<form class="form-stack" onsubmit="submitSupabaseForgot(event)">' +
+      emailField +
+      '<button type="submit" class="btn-primary fx-btn">Kirim Kode Pemulihan</button></form>';
+  } else if (authMode === "reset") {
+    form =
+      '<form class="form-stack" onsubmit="submitSupabaseReset(event)">' +
+      '<div class="group"><label for="authPassword">Password baru</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
+      '<button type="submit" class="btn-primary fx-btn">Simpan Kata Sandi</button></form>';
+  } else {
+    form =
+      '<form class="form-stack" onsubmit="submitSupabaseLogin(event)">' +
+      emailField +
+      '<div class="group"><label for="authPassword">Password</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="current-password" required></div>' +
+      '<button type="submit" class="btn-primary fx-btn">Masuk</button>' +
+      '<button type="button" class="btn-text fx-btn" onclick="setAuthMode(\'forgot\')">Lupa kata sandi?</button></form>';
+  }
+
+  return (
+    '<div class="onboarding view-enter">' +
+    '<div class="ob-hero">' +
+    '<div class="ob-logo">' +
+    ICON.cap +
+    "</div>" +
+    '<span class="ob-chip">' +
+    getClassSyncLabel() +
+    "</span>" +
+    "<h1>" +
+    (authMode === "register"
+      ? "Buat akun"
+      : authMode === "verify"
+        ? "Verifikasi email"
+        : authMode === "forgot" || authMode === "reset"
+          ? "Pemulihan kata sandi"
+          : "Masuk ke RemindMe Campus") +
+    "</h1>" +
+    "<p>Gunakan email untuk mengakses kelas RemindMe Campus.</p>" +
+    "</div>" +
+    renderBanner(message) +
+    '<div class="card ob-card">' +
+    tabSwitcher +
+    form +
+    (!configured
+      ? '<button type="button" class="btn-text fx-btn" onclick="enterLocalDemoOnboarding()">Lanjut tanpa akun (mode demo lokal)</button>'
+      : "") +
+    (authMode !== "login" && authMode !== "register"
+      ? '<button type="button" class="btn-soft fx-btn" onclick="setAuthMode(\'login\')">Kembali ke Masuk</button>'
+      : "") +
+    (supabaseSessionActive
+      ? '<button type="button" class="btn-soft fx-btn" onclick="signOutSupabase()">Keluar</button>'
+      : "") +
+    "</div></div>"
   );
 }
 
@@ -651,6 +1159,7 @@ function renderNav(active) {
   if (active === "tambah") navActive = "tugas";
   if (active === "jadwalform") navActive = "jadwal";
   if (active === "subjectform") navActive = "kelas";
+  if (active === "pengaturan") navActive = "kelas";
 
   var items = [
     ["beranda", "Beranda", "home"],
@@ -678,6 +1187,8 @@ function renderNav(active) {
 }
 
 function renderBeranda() {
+  var toastMsg = state.toast;
+  state.toast = "";
   var allTasks = state.tasks.slice();
   var pending = allTasks
     .filter(function (t) {
@@ -735,11 +1246,14 @@ function renderBeranda() {
   }
 
   var html =
+    renderBanner(toastMsg) +
     '<div class="page-head">' +
     "<div>" +
     '<p class="page-head-sub">' +
     todayDateHeader() +
-    " &middot; SI 3A</p>" +
+    " &middot; " +
+    escapeHtml(getClassName("Kelas Aktif")) +
+    "</p>" +
     "<h1>Hai, " +
     escapeHtml(state.profile.name) +
     "</h1></div>" +
@@ -1000,7 +1514,9 @@ function renderJadwal() {
     "</div>" +
     '<p class="page-head-desc">' +
     currentMonthYear() +
-    " &middot; SI 3A</p></div>" +
+    " &middot; " +
+    escapeHtml(getClassName("Kelas Aktif")) +
+    "</p></div>" +
     (state.profile.role === "korti"
       ? '<button type="button" class="btn-pill fx-btn" onclick="state.editingScheduleId=null;location.hash=\'#jadwalform\'">' +
         ICON.plus +
@@ -1109,27 +1625,19 @@ function renderKelas() {
   state.toast = "";
   var html =
     '<div class="page-head">' +
-    "<div><h1>Kelas</h1>" +
-    '<p class="page-head-desc">SI 3A &middot; 10 anggota tersinkron</p></div></div>';
+    '<div><h1>Kelas</h1>' +
+    '<p class="page-head-desc">' +
+    escapeHtml(getClassName("Kelas Aktif")) +
+    " &middot; " +
+    (state.memberCount === null
+      ? "anggota kelas"
+      : state.memberCount + " anggota tersinkron") +
+    "</p></div>" +
+    '<button type="button" class="settings-shortcut fx-btn" aria-label="Buka Pengaturan" title="Pengaturan" onclick="location.hash=\'#pengaturan\'">' +
+    ICON.settings +
+    "</button></div>";
 
   html += renderBanner(toastMsg);
-
-  html +=
-    '<div class="card row">' +
-    '<div class="row" style="justify-content:flex-start;flex:1;min-width:0">' +
-    '<div class="avatar">' +
-    escapeHtml(initialOf(state.profile.name)) +
-    "</div>" +
-    '<div class="flex-1">' +
-    '<div class="item-title">' +
-    escapeHtml(state.profile.name) +
-    "</div>" +
-    '<div class="item-meta">' +
-    (state.profile.role === "korti"
-      ? "Korti kelas SI 3A"
-      : "Mahasiswa SI 3A") +
-    "</div></div></div>" +
-    '<a href="#" class="btn-soft fx-btn" onclick="resetProfile(event)">Ganti</a></div>';
 
   html +=
     '<section class="section">' +
@@ -1205,6 +1713,40 @@ function renderKelas() {
   return html;
 }
 
+function renderPengaturan() {
+  var displayNameValue = profileNameDraft === null ? state.profile.name : profileNameDraft;
+  var className = getClassName("SI 3A");
+  var email = accountEmail || "Tidak tersedia";
+  var logoutButton = window.RMCDB && RMCDB.isConfigured()
+    ? '<button type="button" class="btn-danger settings-logout fx-btn" onclick="signOutSupabase()">Keluar</button>'
+    : '<button type="button" class="btn-danger settings-logout fx-btn" onclick="resetProfile(event)">Keluar</button>';
+  return (
+    '<div class="page-head"><div><h1>Pengaturan</h1><p class="page-head-desc">Profil dan preferensi tampilan</p></div>' +
+    '<a class="settings-back fx-btn" href="#kelas" aria-label="Kembali ke Kelas">' + ICON.back + '</a></div>' +
+    '<section class="section"><h3 class="section-title">Profil</h3>' +
+    '<div class="card settings-profile-card"><div class="row settings-profile-main">' +
+    '<div class="avatar">' + escapeHtml(initialOf(state.profile.name)) + '</div>' +
+    '<div class="flex-1"><div class="item-title">' + escapeHtml(state.profile.name) + '</div>' +
+    '<div class="item-meta">' + (state.profile.role === "korti" ? "Korti" : "Mahasiswa") + ' &middot; Kelas ' + escapeHtml(className) + '</div></div></div>' +
+    '<div class="settings-profile-email"><span>Email terdaftar</span><strong>' + escapeHtml(email) + '</strong></div>' +
+    '</div></section>' +
+    '<section class="section"><h3 class="section-title">Nama panggilan</h3>' +
+    '<div class="card"><form class="form-stack" novalidate onsubmit="submitDisplayNameUpdate(event)">' +
+    '<div class="group"><label for="displayName">Nama yang ditampilkan</label>' +
+    '<input id="displayName" name="displayName" class="field" type="text" autocomplete="nickname" required value="' + escapeHtml(displayNameValue) +
+    '" aria-describedby="profileNameFeedback" oninput="profileNameDraft=this.value"></div>' +
+    '<div id="profileNameFeedback" class="profile-name-feedback' + (profileNameFeedbackType ? " is-" + profileNameFeedbackType : "") +
+    '" role="' + (profileNameFeedbackType === "error" ? "alert" : "status") + '" aria-live="polite">' + escapeHtml(profileNameFeedback) + '</div>' +
+    '<button type="submit" class="btn-primary fx-btn">Simpan</button></form></div></section>' +
+    '<section class="section theme-settings"><h3 class="section-title">Tema</h3>' +
+    '<div class="theme-options" role="group" aria-label="Tema tampilan">' +
+    [["dark", "Gelap"], ["light", "Terang"], ["auto", "Otomatis"]].map(function (option) {
+      return '<button type="button" class="theme-option' + (currentTheme === option[0] ? ' is-active' : '') + '" aria-pressed="' + (currentTheme === option[0]) + '" onclick="setTheme(\'' + option[0] + '\')">' + option[1] + '</button>';
+    }).join("") + '</div></section>' +
+    '<div class="settings-actions">' + logoutButton + '</div>'
+  );
+}
+
 function renderTambah() {
   if (state.profile.role !== "korti") {
     location.hash = "#kelas";
@@ -1262,7 +1804,11 @@ function renderTambah() {
       ? '<button type="button" class="btn-danger fx-btn" onclick="deleteTask(' +
         editing.id +
         ')">Hapus Tugas Ini</button>'
-      : '<p class="helper-center">Tugas langsung tampil di Beranda &amp; Tugas anggota SI 3A.</p>') +
+      : '<p class="helper-center">Tugas langsung tampil di Beranda &amp; Tugas ' +
+        (state.className.trim()
+          ? "anggota kelas " + escapeHtml(state.className.trim())
+          : "anggota kelas") +
+        ".</p>") +
     "</form></div>"
   );
 }
@@ -1381,6 +1927,7 @@ var VIEWS = {
   tugas: renderTugas,
   jadwal: renderJadwal,
   kelas: renderKelas,
+  pengaturan: renderPengaturan,
   tambah: renderTambah,
   jadwalform: renderJadwalForm,
   subjectform: renderSubjectForm,
@@ -1393,13 +1940,31 @@ function render() {
   var bottomnav = document.getElementById("bottomnav");
   var content = document.getElementById("content");
 
+  if (
+    window.RMCDB &&
+    RMCDB.isConfigured() &&
+    (authRequired === true || !supabaseSessionActive)
+  ) {
+    decorLayer.classList.add("is-onboarding");
+    content.classList.add("is-onboarding");
+    navWrap.style.display = "none";
+    navFade.style.display = "none";
+    bottomnav.innerHTML = "";
+    content.innerHTML = renderAuthView();
+    applyTheme(currentTheme);
+    return;
+  }
+
   if (!state.profile) {
     decorLayer.classList.add("is-onboarding");
     content.classList.add("is-onboarding");
     navWrap.style.display = "none";
     navFade.style.display = "none";
     bottomnav.innerHTML = "";
-    content.innerHTML = renderOnboarding();
+    content.innerHTML = localDemoOnboarding
+      ? renderOnboarding()
+      : renderAuthView();
+    applyTheme(currentTheme);
     return;
   }
 
@@ -1417,10 +1982,14 @@ function render() {
     '<div class="view-stack' +
     (animate ? " view-enter" : "") +
     '">' +
+    (getSupabaseAvailabilityMessage()
+      ? renderBanner(getSupabaseAvailabilityMessage())
+      : "") +
     VIEWS[hash]() +
     "</div>";
   bottomnav.innerHTML = renderNav(hash);
   if (hash !== "kelas") state.toast = "";
+  applyTheme(currentTheme);
 }
 
 /* Smooth tactile click ripple for buttons, tabs, nav pills & role cards */
@@ -1452,7 +2021,69 @@ document.addEventListener(
 );
 
 window.addEventListener("hashchange", render);
+if (window.matchMedia) {
+  var systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  var syncAutomaticTheme = function () {
+    if (currentTheme === "auto") applyTheme("auto");
+  };
+  if (systemThemeQuery.addEventListener) systemThemeQuery.addEventListener("change", syncAutomaticTheme);
+  else if (systemThemeQuery.addListener) systemThemeQuery.addListener(syncAutomaticTheme);
+}
 window.addEventListener("DOMContentLoaded", function () {
+  initializeData();
+});
+
+async function initializeData() {
+  try {
+    var savedTheme = localStorage.getItem("rmc_theme");
+    currentTheme = ["dark", "light", "auto"].indexOf(savedTheme) >= 0 ? savedTheme : "dark";
+    applyTheme(currentTheme);
+  } catch (error) { currentTheme = "dark"; }
+  if (window.RMCDB && RMCDB.isConfigured()) {
+    authRequired = true;
+    render();
+    try {
+      var session = await RMCDB.getSession();
+      supabaseSessionActive = Boolean(session);
+      if (session) {
+        applyRemoteState(await RMCDB.sync());
+        authRequired = false;
+      } else {
+        state.profile = null;
+        authError = "";
+      }
+    } catch (error) {
+      authRequired = true;
+      state.profile = null;
+      authError = "Sesi tidak valid atau data kelas belum dapat dimuat. Silakan masuk kembali.";
+    }
+  }
   if (!location.hash) location.hash = "#beranda";
   render();
-});
+}
+
+function applyRemoteState(remote) {
+  if (!remote) throw new Error("Data kelas Supabase tidak tersedia.");
+  state.tasks = remote.tasks;
+  state.schedule = remote.schedule;
+  state.subjects = remote.subjects;
+  state.className =
+    typeof remote.className === "string" ? remote.className : "";
+  state.memberCount =
+    Number.isInteger(remote.memberCount) && remote.memberCount >= 0
+      ? remote.memberCount
+      : null;
+  var role =
+    remote.role === "korti" || remote.role === "admin"
+      ? "korti"
+      : "mahasiswa";
+  state.profile = {
+    name:
+      remote.name ||
+      (state.profile && state.profile.name) ||
+      (remote.user.email ? remote.user.email.split("@")[0] : "Mahasiswa"),
+    role: role,
+  };
+  accountEmail = remote.user && remote.user.email ? remote.user.email : "";
+  save();
+}
