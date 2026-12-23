@@ -65,7 +65,7 @@ var lastRenderedHash = null;
 var authRequired = false;
 var authMode = "login";
 var authPendingEmail = "";
-var authVerifyType = "signup";
+var authVerifyType = "recovery";
 var supabaseSessionActive = false;
 var authError = "";
 var authNotice = "";
@@ -365,11 +365,16 @@ async function submitSupabaseRegister(ev) {
       form.authPassword.value,
       form.authName.value.trim(),
     );
-    authVerifyType = "signup";
-    authMode = "verify";
-    authNotice = "Jika pendaftaran dapat diproses, kode verifikasi akan dikirim.";
+    authMode = "login";
+    authNotice = "Pendaftaran berhasil. Mohon konfirmasi email Anda melalui tautan di kotak masuk atau folder Spam sebelum masuk.";
   } catch (error) {
-    authError = "Pendaftaran gagal. Periksa nama, email, dan ketentuan kata sandi.";
+    var errorText = String((error && (error.message || error.msg || error.code)) || error || "").toLowerCase();
+    var isRateLimited = Boolean(
+      error && (Number(error.status) === 429 || Number(error.statusCode) === 429)
+    ) || /rate.?limit|too many requests|email rate limit|429/.test(errorText);
+    authError = isRateLimited
+      ? "Terlalu banyak permintaan email. Tunggu sebentar sebelum mencoba mendaftar lagi."
+      : "Pendaftaran gagal. Periksa nama, format email, dan kata sandi (minimal 6 karakter).";
   } finally {
     if (button) button.disabled = false;
     render();
@@ -409,22 +414,8 @@ async function submitSupabaseVerify(ev) {
   try {
     await RMCDB.verifyEmailOtp(authPendingEmail, form.authToken.value.trim(), authVerifyType);
     supabaseSessionActive = true;
-    if (authVerifyType === "signup") {
-      try {
-        applyRemoteState(await RMCDB.sync());
-        authRequired = false;
-        state.toast = "Email berhasil diverifikasi.";
-        if (!location.hash) location.hash = "#beranda";
-      } catch (error) {
-        authRequired = true;
-        state.profile = null;
-        authMode = "login";
-        authError = "Email terverifikasi. Akun belum memiliki akses kelas; hubungi pengelola kelas.";
-      }
-    } else {
-      authMode = "reset";
-      authNotice = "Email terverifikasi. Silakan buat kata sandi baru.";
-    }
+    authMode = "reset";
+    authNotice = "Email terverifikasi. Silakan buat kata sandi baru.";
   } catch (error) {
     authError = "Kode verifikasi tidak valid atau sudah kedaluwarsa.";
   } finally {
@@ -1144,7 +1135,7 @@ function renderAuthView() {
       '<div class="group"><label for="authName">Nama panggilan</label><input id="authName" name="authName" class="field" type="text" autocomplete="name" required maxlength="100"></div>' +
       emailField +
       '<div class="group"><label for="authPassword">Password</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
-      '<button type="submit" class="btn-primary fx-btn">Daftar &amp; Kirim Kode</button></form>';
+      '<button type="submit" class="btn-primary fx-btn">Daftar &amp; Konfirmasi Email</button></form>';
   } else if (authMode === "verify") {
     form =
       '<form class="form-stack" onsubmit="submitSupabaseVerify(event)">' +
