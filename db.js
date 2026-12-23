@@ -37,6 +37,13 @@
     return Boolean(client && classId);
   }
 
+  function getRedirectUrl() {
+    if (global.location) {
+      return new global.URL("./", global.location.href).href;
+    }
+    return undefined;
+  }
+
   function requireClient() {
     if (!client) throw new Error("Konfigurasi Supabase belum tersedia.");
     if (!classId) throw new Error("classId belum diatur di konfigurasi Supabase.");
@@ -459,7 +466,10 @@
       var result = await requireClient().auth.signUp({
         email: email,
         password: password,
-        options: { data: { name: name } },
+        options: {
+          data: { name: name },
+          emailRedirectTo: getRedirectUrl(),
+        },
       });
       if (result.error) throw result.error;
       return result.data;
@@ -477,7 +487,10 @@
       return result.data;
     },
     sendPasswordReset: async function (email) {
-      var result = await requireClient().auth.resetPasswordForEmail(email);
+      var redirectTo = getRedirectUrl();
+      var result = redirectTo
+        ? await requireClient().auth.resetPasswordForEmail(email, { redirectTo: redirectTo })
+        : await requireClient().auth.resetPasswordForEmail(email);
       if (result.error) throw result.error;
       return result.data;
     },
