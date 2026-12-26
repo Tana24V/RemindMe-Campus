@@ -9,6 +9,10 @@ var ICON = {
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3 2.4-5.2 5.5-5.2s5.5 2.2 5.5 5.2"/><circle cx="16.8" cy="9.5" r="2.3"/><path d="M15.8 14.3c2.4.3 4.2 2 4.7 5.2"/></svg>',
   settings:
     '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 0 0-1.72.53l-.05.06h-3.4l-.05-.07a1.7 1.7 0 0 0-1.72-.52l-.08.02-1.7-2.94.06-.06A1.7 1.7 0 0 0 9.7 15l-.02-.08-2.94-1.7.02-.08a1.7 1.7 0 0 0-.53-1.72l-.06-.05v-3.4l.07-.05a1.7 1.7 0 0 0 .52-1.72l-.02-.08 2.94-1.7.06.06a1.7 1.7 0 0 0 1.88.34l.08-.02 1.7-2.94.08.02a1.7 1.7 0 0 0 1.72-.53l.05-.06h3.4l.05.07a1.7 1.7 0 0 0 1.72.52l.08-.02 1.7 2.94-.06.06A1.7 1.7 0 0 0 21.3 7l.02.08 2.94 1.7-.02.08a1.7 1.7 0 0 0 .53 1.72l.06.05v3.4l-.07.05a1.7 1.7 0 0 0-.52 1.72z" transform="translate(-2.3 -2.3) scale(.88)"/></svg>',
+  profile: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="7.5" r="4"/><path d="M3.5 21a8.5 8.5 0 0 1 17 0z"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 15.1A8.5 8.5 0 0 1 8.9 3.7 8.7 8.7 0 1 0 20.3 15.1Z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>',
+  autoTheme: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M12 7v4m-2-2h4"/></svg>',
   lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/></svg>',
   bell: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>',
   plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -82,6 +86,209 @@ var pendingMembersLoaded = false;
 var pendingMembersLoading = false;
 var pendingMembersError = "";
 var pendingActionUserId = null;
+var classMembersModalOpen = false;
+var classMembers = [];
+var classMembersLoading = false;
+var classMembersLoaded = false;
+var classMembersError = "";
+var notificationModalOpen = false;
+var notifications = [];
+var notificationsLoading = false;
+var notificationsLoaded = false;
+var notificationsError = "";
+var notificationFilter = "all";
+
+async function refreshNotifications() {
+  if (!window.RMCDB || !RMCDB.isConfigured() || membershipStatus !== "approved") return;
+  try {
+    notifications = await RMCDB.listNotifications();
+    notificationsLoaded = true;
+    notificationsError = "";
+  } catch (error) {
+    notificationsError = error && error.message
+      ? error.message
+      : "Notifikasi belum dapat dimuat.";
+    console.warn("Notifikasi belum dapat dimuat.", error);
+  }
+  render();
+}
+
+async function openNotifications() {
+  notificationModalOpen = true;
+  notificationFilter = "all";
+  notificationsLoading = true;
+  notificationsLoaded = false;
+  notificationsError = "";
+  render();
+  try {
+    if (!window.RMCDB || !RMCDB.isConfigured()) {
+      throw new Error("Notifikasi memerlukan koneksi Supabase.");
+    }
+    notifications = await RMCDB.listNotifications();
+    notificationsLoaded = true;
+  } catch (error) {
+    notificationsError = error && error.message
+      ? error.message
+      : "Notifikasi belum dapat dimuat.";
+  } finally {
+    notificationsLoading = false;
+    if (notificationModalOpen) render();
+  }
+}
+
+function closeNotifications() {
+  notificationModalOpen = false;
+  render();
+}
+
+function setNotificationFilter(filter) {
+  notificationFilter = filter === "unread" ? "unread" : "all";
+  render();
+}
+
+async function markAllNotificationsRead() {
+  var unreadIds = notifications.filter(function (item) { return item.unread; })
+    .map(function (item) { return item.notification.id; });
+  if (!unreadIds.length) return;
+  try {
+    await RMCDB.markNotificationsRead(unreadIds);
+    notifications.forEach(function (item) { item.unread = false; });
+    notificationsError = "";
+  } catch (error) {
+    notificationsError = error && error.message
+      ? error.message
+      : "Notifikasi belum dapat ditandai sudah dibaca.";
+  }
+  render();
+}
+
+async function openNotification(itemId) {
+  var item = notifications.find(function (entry) {
+    return String(entry.notification.id) === String(itemId);
+  });
+  if (!item) return;
+  if (item.unread) {
+    try {
+      await RMCDB.markNotificationsRead([item.notification.id]);
+      item.unread = false;
+    } catch (error) {
+      console.warn("Notifikasi belum dapat ditandai sudah dibaca.", error);
+    }
+  }
+  var page = String(item.notification.target_page || "").replace(/^#/, "");
+  closeNotifications();
+  if (VIEWS[page]) location.hash = "#" + page;
+}
+
+function notificationDate(value) {
+  var date = new Date(value);
+  if (isNaN(date.getTime())) return "";
+  var seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return "Baru saja";
+  if (seconds < 3600) return Math.floor(seconds / 60) + " menit lalu";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + " jam lalu";
+  if (seconds < 604800) return Math.floor(seconds / 86400) + " hari lalu";
+  return date.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function renderNotificationModal() {
+  if (!notificationModalOpen) return "";
+  var unreadCount = notifications.filter(function (item) { return item.unread; }).length;
+  var body = '<div class="empty-state" role="status">Memuat notifikasi...</div>';
+  if (!notificationsLoading && notificationsError) {
+    body = '<div class="empty-state" role="alert">' + escapeHtml(notificationsError) + '</div>';
+  } else if (!notificationsLoading && notificationsLoaded && !notifications.length) {
+    body = '<div class="empty-state">Belum ada notifikasi</div>';
+  } else if (!notificationsLoading && notificationsLoaded) {
+    var visible = notifications.filter(function (item) {
+      return notificationFilter !== "unread" || item.unread;
+    });
+    body = visible.length
+      ? '<div class="notifications-list">' + visible.map(function (entry) {
+          var item = entry.notification;
+          return '<button type="button" class="notification-item' + (entry.unread ? ' is-unread' : '') + '" onclick="openNotification(' + escapeHtml(JSON.stringify(item.id)) + ')">' +
+            (entry.unread ? '<span class="notification-dot" aria-label="Belum dibaca"></span>' : '<span class="notification-dot is-read" aria-hidden="true"></span>') +
+            '<span class="notification-item-copy"><strong>' + escapeHtml(item.title || "Notifikasi") + '</strong><span>' + escapeHtml(item.body || "") + '</span><small>' + escapeHtml(notificationDate(item.created_at)) + '</small></span></button>';
+        }).join("") + '</div>'
+      : '<div class="empty-state">Tidak ada notifikasi belum dibaca</div>';
+  }
+  return '<div class="class-members-backdrop notification-backdrop" role="presentation" onclick="if(event.target===this)closeNotifications()">' +
+    '<section class="class-members-modal notifications-modal" role="dialog" aria-modal="true" aria-labelledby="notificationsTitle">' +
+    '<div class="class-members-modal-head"><div><h2 id="notificationsTitle">Notifikasi</h2><p>' + unreadCount + ' belum dibaca</p></div>' +
+    '<button type="button" class="modal-close" aria-label="Tutup" onclick="closeNotifications()">&times;</button></div>' +
+    '<div class="notifications-toolbar"><div class="notification-filters" role="tablist" aria-label="Filter notifikasi">' +
+    '<button type="button" role="tab" aria-selected="' + (notificationFilter === "all") + '" class="notification-filter' + (notificationFilter === "all" ? ' is-active' : '') + '" onclick="setNotificationFilter(\'all\')">Semua</button>' +
+    '<button type="button" role="tab" aria-selected="' + (notificationFilter === "unread") + '" class="notification-filter' + (notificationFilter === "unread" ? ' is-active' : '') + '" onclick="setNotificationFilter(\'unread\')">Belum dibaca</button></div>' +
+    '<button type="button" class="btn-text mark-all-read"' + (unreadCount ? '' : ' disabled') + ' onclick="markAllNotificationsRead()">Tandai semua dibaca</button></div>' +
+    body + '<div class="class-members-modal-actions"><button type="button" class="btn-soft fx-btn" onclick="closeNotifications()">Tutup</button></div>' +
+    '</section></div>';
+}
+
+function renderNotificationButton() {
+  var unreadCount = notifications.filter(function (item) { return item.unread; }).length;
+  return '<button type="button" class="settings-shortcut notification-bell fx-btn" aria-label="Notifikasi' +
+    (unreadCount ? ', ' + unreadCount + ' belum dibaca' : '') + '" title="Notifikasi" onclick="openNotifications()">' +
+    ICON.bell + (unreadCount ? '<span class="notification-badge">' + (unreadCount > 99 ? '99+' : unreadCount) + '</span>' : '') + '</button>';
+}
+
+async function publishInAppNotification(input) {
+  if (!window.RMCDB || !RMCDB.isConfigured()) return;
+  await RMCDB.createNotification(input);
+  await refreshNotifications();
+}
+
+async function openClassMembers() {
+  classMembersModalOpen = true;
+  classMembers = [];
+  classMembersLoading = true;
+  classMembersLoaded = false;
+  classMembersError = "";
+  render();
+  try {
+    if (!window.RMCDB || !RMCDB.isConfigured()) {
+      throw new Error("Daftar anggota memerlukan koneksi Supabase.");
+    }
+    classMembers = await RMCDB.listApprovedMembers();
+    classMembersLoaded = true;
+  } catch (error) {
+    classMembersError = error && error.message
+      ? error.message
+      : "Daftar anggota belum dapat dimuat.";
+  } finally {
+    classMembersLoading = false;
+    if (classMembersModalOpen) render();
+  }
+}
+
+function closeClassMembers() {
+  classMembersModalOpen = false;
+  render();
+}
+
+function renderClassMembersModal() {
+  if (!classMembersModalOpen) return "";
+  var body = '<div class="empty-state" role="status">Memuat anggota kelas...</div>';
+  if (!classMembersLoading && classMembersError) {
+    body = '<div class="empty-state" role="alert">' + escapeHtml(classMembersError) + '</div>';
+  } else if (!classMembersLoading && classMembersLoaded && !classMembers.length) {
+    body = '<div class="empty-state">Belum ada anggota yang disetujui.</div>';
+  } else if (!classMembersLoading && classMembersLoaded) {
+    body = '<div class="class-members-list">' + classMembers.map(function (member) {
+      return '<div class="class-member-row"><span class="class-member-name">' +
+        escapeHtml(member.name) + '</span><span class="class-member-role">' +
+        escapeHtml(member.role) + '</span></div>';
+    }).join("") + '</div>';
+  }
+  var count = classMembersLoaded && !classMembersError
+    ? classMembers.length + " anggota tersinkron"
+    : "Daftar anggota kelas";
+  return '<div class="class-members-backdrop" role="presentation" onclick="if(event.target===this)closeClassMembers()">' +
+    '<section class="class-members-modal" role="dialog" aria-modal="true" aria-labelledby="classMembersTitle">' +
+    '<div class="class-members-modal-head"><div><h2 id="classMembersTitle">Anggota Kelas</h2>' +
+    '<p>' + escapeHtml(count) + '</p></div><button type="button" class="modal-close" aria-label="Tutup" onclick="closeClassMembers()">&times;</button></div>' +
+    body + '<div class="class-members-modal-actions"><button type="button" class="btn-soft fx-btn" onclick="closeClassMembers()">Tutup</button></div>' +
+    '</section></div>';
+}
 
 function applyTheme(theme) {
   if (["dark", "light", "auto"].indexOf(theme) < 0) theme = "dark";
@@ -749,6 +956,7 @@ async function saveTask(ev) {
           return item.id === state.editingId;
         })
       : null;
+    var editingTask = Boolean(state.editingId);
     if (state.editingId && !oldTask) throw new Error("Tugas yang diedit tidak ditemukan.");
     var task = {
       subject: judul,
@@ -782,6 +990,15 @@ async function saveTask(ev) {
     } else if (savedTask) {
       state.tasks.push(savedTask);
       state.toast = 'Tugas "' + judul + '" tersimpan & tersinkron ke kelas.';
+    }
+    if (savedTask) {
+      await publishInAppNotification({
+        eventType: editingTask ? "assignment_updated" : "assignment_created",
+        title: editingTask ? "Tugas diperbarui" : "Tugas baru ditambahkan",
+        body: (subject ? subject + " — " : "") + judul + " · tenggat " + date + " pukul " + time,
+        targetPage: editingTask ? "tugas" : "tugas",
+        targetId: savedTask.id,
+      });
     }
     save();
     location.hash = "#tugas";
@@ -832,6 +1049,7 @@ async function saveSchedule(ev) {
       room: room,
     };
     var savedSchedule;
+    var editingSchedule = Boolean(state.editingScheduleId);
     var oldSchedule = state.editingScheduleId
       ? state.schedule.find(function (item) {
           return item.id === state.editingScheduleId;
@@ -862,6 +1080,15 @@ async function saveSchedule(ev) {
     } else if (savedSchedule) {
       state.schedule.push(savedSchedule);
       state.toast = 'Jadwal "' + subject + '" tersimpan & tersinkron ke kelas.';
+    }
+    if (savedSchedule) {
+      await publishInAppNotification({
+        eventType: editingSchedule ? "schedule_updated" : "schedule_created",
+        title: editingSchedule ? "Jadwal diperbarui" : "Jadwal baru ditambahkan",
+        body: subject + " · " + day + ", pukul " + start + "–" + end + (room ? " · " + room : ""),
+        targetPage: "jadwal",
+        targetId: savedSchedule.id,
+      });
     }
     state.selectedDay = day;
     save();
@@ -907,6 +1134,7 @@ async function saveSubject(ev) {
           return item.id === state.editingSubjectId;
         })
       : null;
+    var creatingSubject = !state.editingSubjectId;
     if (state.editingSubjectId && !oldSubject) {
       throw new Error("Mata kuliah yang diedit tidak ditemukan.");
     }
@@ -932,6 +1160,15 @@ async function saveSubject(ev) {
     } else if (savedSubject) {
       state.subjects.push(savedSubject);
       state.toast = 'Mata kuliah "' + name + '" ditambahkan & tersinkron ke kelas.';
+    }
+    if (savedSubject && creatingSubject) {
+      await publishInAppNotification({
+        eventType: "subject_created",
+        title: "Mata kuliah ditambahkan",
+        body: name + (dosen ? " · " + dosen : ""),
+        targetPage: "kelas",
+        targetId: savedSubject.id,
+      });
     }
     save();
     location.hash = "#kelas";
@@ -1305,7 +1542,7 @@ function renderBeranda() {
   var html =
     renderBanner(toastMsg) +
     '<div class="page-head">' +
-    "<div>" +
+    '<div class="home-page-head-copy">' +
     '<p class="page-head-sub">' +
     todayDateHeader() +
     " &middot; " +
@@ -1314,11 +1551,13 @@ function renderBeranda() {
     "<h1>Hai, " +
     escapeHtml(state.profile.name) +
     "</h1></div>" +
-    '<div class="head-right">' +
+    '<div class="head-right home-head-right">' +
+    '<div class="home-head-toprow">' +
     (state.profile.role === "korti"
       ? '<span class="mode-pill">Korti</span>'
       : "") +
     progressRing(doneCount, allTasks.length, 50) +
+    '</div>' + renderNotificationButton() +
     "</div></div>";
 
   if (hero) {
@@ -1737,19 +1976,21 @@ function renderKelas() {
     (state.memberCount === null
       ? "anggota kelas"
       : state.memberCount + " anggota tersinkron") +
-    "</p></div>" +
-    '<button type="button" class="settings-shortcut fx-btn" aria-label="Buka Pengaturan" title="Pengaturan" onclick="location.hash=\'#pengaturan\'">' +
-    ICON.settings +
+    "</p>" +
+    '<button type="button" class="class-members-link fx-btn" onclick="openClassMembers()">Lihat anggota kelas</button>' +
+    "</div>" +
+    '<button type="button" class="settings-shortcut fx-btn" aria-label="Buka Profil dan Pengaturan" title="Profil dan Pengaturan" onclick="location.hash=\'#pengaturan\'">' +
+    ICON.profile +
     "</button></div>";
 
   html += renderBanner(toastMsg);
 
   html +=
     '<section class="section">' +
-    '<div class="section-head">' +
-    '<h3 class="section-title">Mata kuliah</h3>' +
+    '<div class="section-head class-subjects-head">' +
+    '<h3 class="section-title class-subjects-title">Mata kuliah</h3>' +
     (state.profile.role === "korti"
-      ? '<button type="button" class="btn-text fx-btn" onclick="state.editingSubjectId=null;location.hash=\'#subjectform\'">+ Tambah</button>'
+      ? '<button type="button" class="btn-soft class-add-subject fx-btn" onclick="state.editingSubjectId=null;location.hash=\'#subjectform\'">' + ICON.plus + ' Tambah</button>'
       : "") +
     '</div><div class="stack">';
 
@@ -1827,7 +2068,7 @@ function renderKelas() {
 
 function renderPengaturan() {
   var displayNameValue = profileNameDraft === null ? state.profile.name : profileNameDraft;
-  var className = getClassName("SI 3A");
+  var className = getClassName("SI 3A").replace(/^Kelas\s+/i, "");
   var email = accountEmail || "Tidak tersedia";
   var logoutButton = window.RMCDB && RMCDB.isConfigured()
     ? '<button type="button" class="btn-danger settings-logout fx-btn" onclick="signOutSupabase()">Keluar</button>'
@@ -1853,7 +2094,8 @@ function renderPengaturan() {
     '<section class="section theme-settings"><h3 class="section-title">Tema</h3>' +
     '<div class="theme-options" role="group" aria-label="Tema tampilan">' +
     [["dark", "Gelap"], ["light", "Terang"], ["auto", "Otomatis"]].map(function (option) {
-      return '<button type="button" class="theme-option' + (currentTheme === option[0] ? ' is-active' : '') + '" aria-pressed="' + (currentTheme === option[0]) + '" onclick="setTheme(\'' + option[0] + '\')">' + option[1] + '</button>';
+      var icon = option[0] === "dark" ? ICON.moon : option[0] === "light" ? ICON.sun : ICON.autoTheme;
+      return '<button type="button" class="theme-option' + (currentTheme === option[0] ? ' is-active' : '') + '" aria-pressed="' + (currentTheme === option[0]) + '" onclick="setTheme(\'' + option[0] + '\')">' + icon + '<span>' + option[1] + '</span></button>';
     }).join("") + '</div></section>' +
     '<div class="settings-actions">' + logoutButton + '</div>'
   );
@@ -2114,7 +2356,9 @@ function render() {
       ? renderBanner(getSupabaseAvailabilityMessage())
       : "") +
     VIEWS[hash]() +
-    "</div>";
+    "</div>" +
+    (hash === "kelas" ? renderClassMembersModal() : "") +
+    renderNotificationModal();
   bottomnav.innerHTML = renderNav(hash);
   if (hash !== "kelas") state.toast = "";
   applyTheme(currentTheme);
@@ -2221,4 +2465,5 @@ function applyRemoteState(remote) {
   };
   accountEmail = remote.user && remote.user.email ? remote.user.email : "";
   save();
+  refreshNotifications();
 }
