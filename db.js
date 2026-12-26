@@ -272,6 +272,92 @@
     });
   }
 
+  async function listApprovedMembers() {
+    var context = await getContext(false);
+    var members = await context.db
+      .from("class_members")
+      .select("user_id,role")
+      .eq("class_id", classId)
+      .eq("status", "approved");
+    if (members.error) throw members.error;
+    if (!members.data.length) return [];
+
+    var userIds = members.data.map(function (member) { return member.user_id; });
+    var profiles = await context.db
+      .from("profiles")
+      .select("id,display_name")
+      .in("id", userIds);
+    if (profiles.error) throw profiles.error;
+    var names = {};
+    profiles.data.forEach(function (profile) { names[profile.id] = profile.display_name; });
+    return members.data.map(function (member) {
+      var name = names[member.user_id] || "Anggota";
+      return {
+        name: name,
+        role: member.role === "admin" ? "Admin" : member.role === "korti" ? "Korti" : "Mahasiswa",
+      };
+    }).sort(function (a, b) {
+      return a.name.localeCompare(b.name, "id", { sensitivity: "base" });
+    });
+  }
+
+  async function listNotifications() {
+    var context = await getContext(false);
+    var notifications = await context.db
+      .from("notifications")
+      .select("id,class_id,actor_id,event_type,title,body,target_page,target_id,created_at")
+      .or("class_id.eq." + classId + ",class_id.is.null")
+      .order("created_at", { ascending: false })
+      .limit(30);
+    if (notifications.error) throw notifications.error;
+    var items = notifications.data || [];
+    if (!items.length) return [];
+    var reads = await context.db
+      .from("notification_reads")
+      .select("notification_id")
+      .eq("user_id", context.user.id)
+      .in("notification_id", items.map(function (item) { return item.id; }));
+    if (reads.error) throw reads.error;
+    var readIds = {};
+    (reads.data || []).forEach(function (read) { readIds[String(read.notification_id)] = true; });
+    return items.map(function (item) {
+      return { notification: item, unread: !readIds[String(item.id)] };
+    });
+  }
+
+  async function markNotificationsRead(notificationIds) {
+    var context = await getContext(false);
+    var ids = Array.from(new Set((notificationIds || []).filter(function (id) { return id != null; })));
+    if (!ids.length) return;
+    var rows = ids.map(function (id) {
+      return { notification_id: id, user_id: context.user.id, read_at: new Date().toISOString() };
+    });
+    var result = await context.db
+      .from("notification_reads")
+      .upsert(rows, { onConflict: "notification_id,user_id", ignoreDuplicates: true });
+    if (result.error) throw result.error;
+  }
+
+  async function createNotification(input) {
+    try {
+      var context = await getContext(true);
+      var result = await context.db.from("notifications").insert({
+        class_id: classId,
+        actor_id: context.user.id,
+        event_type: input.eventType,
+        title: input.title,
+        body: input.body,
+        target_page: input.targetPage || null,
+        target_id: input.targetId == null ? null : input.targetId,
+      });
+      if (result.error) throw result.error;
+      return true;
+    } catch (error) {
+      console.warn("Notifikasi tidak dapat disimpan.", error);
+      return false;
+    }
+  }
+
   async function reviewPendingMember(userId, status) {
     if (status !== "approved" && status !== "rejected") {
       throw new Error("Status persetujuan tidak valid.");
@@ -447,6 +533,10 @@
     getSession: getSession,
     sync: sync,
     listPendingMembers: listPendingMembers,
+    listApprovedMembers: listApprovedMembers,
+    listNotifications: listNotifications,
+    markNotificationsRead: markNotificationsRead,
+    createNotification: createNotification,
     reviewPendingMember: reviewPendingMember,
     updateDisplayName: updateDisplayName,
     saveTask: saveTask,
