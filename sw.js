@@ -1,5 +1,5 @@
 /* Increment the version whenever a cached shell asset changes. */
-const CACHE_NAME = "remindme-campus-shell-v1";
+const CACHE_NAME = "remindme-campus-shell-v2";
 const APP_BASE = new URL("./", self.location.href);
 const SHELL_ASSETS = [
   "./",
