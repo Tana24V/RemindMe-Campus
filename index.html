@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="theme-color" id="appThemeColor" content="#121314" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="RemindMe Campus" />
     <script>
       (function () {
         var preference = "dark";
@@ -24,6 +28,9 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <title>RemindMe Campus</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -128,5 +135,15 @@
     <script src="config.js"></script>
     <script src="db.js"></script>
     <script src="app.js"></script>
+    <script>
+      window.addEventListener("load", function () {
+        if (!("serviceWorker" in navigator)) return;
+        var isLocalhost = ["localhost", "127.0.0.1", "[::1]"].indexOf(location.hostname) >= 0;
+        if (location.protocol !== "https:" && !isLocalhost) return;
+        navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(function (error) {
+          console.warn("Service worker registration failed:", error);
+        });
+      });
+    </script>
   </body>
 </html>
