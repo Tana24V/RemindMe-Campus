@@ -1,5 +1,5 @@
 /* Increment the version whenever a cached shell asset changes. */
-const CACHE_NAME = "remindme-campus-shell-v2";
+const CACHE_NAME = "remindme-campus-shell-v3";
 const APP_BASE = new URL("./", self.location.href);
 const SHELL_ASSETS = [
   "./",
@@ -23,6 +23,8 @@ self.addEventListener("install", function (event) {
     return cache.addAll(SHELL_ASSETS.map(function (path) {
       return new Request(new URL(path, APP_BASE), { cache: "reload" });
     }));
+  }).then(function () {
+    return self.skipWaiting();
   }));
 });
 
@@ -31,6 +33,8 @@ self.addEventListener("activate", function (event) {
     return Promise.all(keys.filter(function (key) {
       return key.indexOf("remindme-campus-shell-") === 0 && key !== CACHE_NAME;
     }).map(function (key) { return caches.delete(key); }));
+  }).then(function () {
+    return self.clients.claim();
   }));
 });
 

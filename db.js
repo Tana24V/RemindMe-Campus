@@ -225,8 +225,16 @@
       context.db.from("classes").select("id, name").eq("id", classId).maybeSingle(),
       getMemberCount(context.db),
     ]);
-    tables.slice(0, 5).forEach(function (result) {
-      if (result.error) throw result.error;
+    var tableLabels = ["assignments", "class_schedules", "class_subjects", "profiles", "classes"];
+    tables.slice(0, 5).forEach(function (result, index) {
+      if (result.error) {
+        var syncError = new Error(
+          "Gagal menyinkronkan " + tableLabels[index] + ": " +
+            (result.error.message || "akses ditolak.")
+        );
+        syncError.cause = result.error;
+        throw syncError;
+      }
     });
     return {
       user: context.user,
@@ -309,7 +317,13 @@
       .or("class_id.eq." + classId + ",class_id.is.null")
       .order("created_at", { ascending: false })
       .limit(30);
-    if (notifications.error) throw notifications.error;
+    if (notifications.error) {
+      var notifErr = new Error(
+        "Gagal memuat notifications: " + (notifications.error.message || "akses ditolak.")
+      );
+      notifErr.cause = notifications.error;
+      throw notifErr;
+    }
     var items = notifications.data || [];
     if (!items.length) return [];
     var reads = await context.db
@@ -317,7 +331,13 @@
       .select("notification_id")
       .eq("user_id", context.user.id)
       .in("notification_id", items.map(function (item) { return item.id; }));
-    if (reads.error) throw reads.error;
+    if (reads.error) {
+      var readsErr = new Error(
+        "Gagal memuat notification_reads: " + (reads.error.message || "akses ditolak.")
+      );
+      readsErr.cause = reads.error;
+      throw readsErr;
+    }
     var readIds = {};
     (reads.data || []).forEach(function (read) { readIds[String(read.notification_id)] = true; });
     return items.map(function (item) {
