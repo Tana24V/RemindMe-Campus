@@ -97,8 +97,56 @@ var notificationsLoading = false;
 var notificationsLoaded = false;
 var notificationsError = "";
 var notificationFilter = "all";
+var remoteSyncInFlight = false;
+var lastRemoteSyncAt = 0;
 
-async function refreshNotifications() {
+function isFormHash(hash) {
+  return hash === "tambah" || hash === "jadwalform" || hash === "subjectform" || hash === "pengaturan";
+}
+
+async function refreshRemoteState(options) {
+  options = options || {};
+  if (
+    remoteSyncInFlight ||
+    !window.RMCDB ||
+    !RMCDB.isConfigured() ||
+    authRequired ||
+    !supabaseSessionActive
+  ) return false;
+  var now = Date.now();
+  if (!options.force && now - lastRemoteSyncAt < 15000) return false;
+  var currentHash = (location.hash || "#beranda").replace("#", "");
+  if (options.skipOnForms && isFormHash(currentHash)) return false;
+
+  remoteSyncInFlight = true;
+  try {
+    var remote = await RMCDB.sync();
+    lastRemoteSyncAt = Date.now();
+    applyRemoteState(remote, { skipNotifications: true });
+    if (!isFormHash((location.hash || "#beranda").replace("#", ""))) {
+      render();
+    }
+  } catch (error) {
+    var syncMsg = error && error.message
+      ? error.message
+      : "Data kelas belum dapat disinkronkan dari server.";
+    console.warn("Sinkronisasi data utama gagal.", error);
+    if (!options.silentOnError && !isFormHash((location.hash || "#beranda").replace("#", ""))) {
+      state.toast = syncMsg;
+      render();
+    }
+    return false;
+  } finally {
+    remoteSyncInFlight = false;
+  }
+
+  // Refresh notifications independently so notification errors never mask main sync.
+  refreshNotifications({ skipRender: isFormHash((location.hash || "#beranda").replace("#", "")) });
+  return true;
+}
+
+async function refreshNotifications(options) {
+  options = options || {};
   if (!window.RMCDB || !RMCDB.isConfigured() || membershipStatus !== "approved") return;
   try {
     notifications = await RMCDB.listNotifications();
@@ -110,7 +158,9 @@ async function refreshNotifications() {
       : "Notifikasi belum dapat dimuat.";
     console.warn("Notifikasi belum dapat dimuat.", error);
   }
-  render();
+  if (!options.skipRender && !isFormHash((location.hash || "#beranda").replace("#", ""))) {
+    render();
+  }
 }
 
 async function openNotifications() {
@@ -233,8 +283,12 @@ function renderNotificationButton() {
 
 async function publishInAppNotification(input) {
   if (!window.RMCDB || !RMCDB.isConfigured()) return;
-  await RMCDB.createNotification(input);
-  await refreshNotifications();
+  try {
+    await RMCDB.createNotification(input);
+    await refreshNotifications({ skipRender: true });
+  } catch (error) {
+    console.warn("Notifikasi belum dapat dipublikasikan.", error);
+  }
 }
 
 async function openClassMembers() {
@@ -786,14 +840,40 @@ function resetProfile(ev) {
   render();
 }
 
-function toggleTask(id) {
-  var t = state.tasks.find(function (t) {
-    return t.id === id;
+async function toggleTask(id) {
+  var t = state.tasks.find(function (item) {
+    return item.id === id;
   });
-  if (t) {
-    t.done = !t.done;
-    save();
-    render();
+  if (!t) return;
+  var previousDone = t.done;
+  t.done = !previousDone;
+  save();
+  render();
+
+  if (window.RMCDB && RMCDB.isConfigured()) {
+    try {
+      var updated = await RMCDB.saveTask(t, t.id);
+      if (updated) {
+        var idx = state.tasks.findIndex(function (item) {
+          return item.id === id;
+        });
+        if (idx >= 0) state.tasks[idx] = updated;
+        save();
+        render();
+      }
+    } catch (error) {
+      t.done = previousDone;
+      var rollbackIdx = state.tasks.findIndex(function (item) {
+        return item.id === id;
+      });
+      if (rollbackIdx >= 0) state.tasks[rollbackIdx].done = previousDone;
+      save();
+      var message = error && error.message
+        ? error.message
+        : "Status tugas gagal disimpan ke server.";
+      state.toast = "Perubahan status tugas gagal disinkronkan: " + message;
+      render();
+    }
   }
 }
 
@@ -2392,7 +2472,24 @@ document.addEventListener(
   { passive: true },
 );
 
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", function () {
+  render();
+  var activeHash = (location.hash || "#beranda").replace("#", "");
+  if (!isFormHash(activeHash)) {
+    refreshRemoteState({ skipOnForms: true });
+  }
+});
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "visible") {
+    refreshRemoteState({ force: true, skipOnForms: true });
+  }
+});
+window.addEventListener("focus", function () {
+  refreshRemoteState({ skipOnForms: true });
+});
+window.addEventListener("pageshow", function (ev) {
+  if (ev.persisted) refreshRemoteState({ force: true, skipOnForms: true });
+});
 if (window.matchMedia) {
   var systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
   var syncAutomaticTheme = function () {
@@ -2434,7 +2531,8 @@ async function initializeData() {
   render();
 }
 
-function applyRemoteState(remote) {
+function applyRemoteState(remote, options) {
+  options = options || {};
   if (!remote) throw new Error("Data kelas Supabase tidak tersedia.");
   state.tasks = remote.tasks;
   state.schedule = remote.schedule;
@@ -2464,6 +2562,9 @@ function applyRemoteState(remote) {
     role: role,
   };
   accountEmail = remote.user && remote.user.email ? remote.user.email : "";
+  lastRemoteSyncAt = Date.now();
   save();
-  refreshNotifications();
+  if (!options.skipNotifications) {
+    refreshNotifications();
+  }
 }

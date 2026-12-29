@@ -457,3 +457,69 @@ grant execute on function public.can_manage_class(uuid) to authenticated;
 grant execute on function public.is_class_admin(uuid) to authenticated;
 grant execute on function public.can_review_member_profile(uuid) to authenticated;
 grant execute on function public.join_class_by_invite(text) to authenticated;
+
+-- Permissions & RLS for in-app notifications (runs safely if tables already exist).
+do $$
+declare
+  notif_seq text;
+begin
+  if to_regclass('public.notifications') is not null then
+    execute 'alter table public.notifications enable row level security';
+    execute 'drop policy if exists notifications_read_class_or_global on public.notifications';
+    execute $pol$
+      create policy notifications_read_class_or_global on public.notifications
+        for select to authenticated
+        using (class_id is null or public.is_class_member(class_id))
+    $pol$;
+    execute 'drop policy if exists notifications_insert_managers on public.notifications';
+    execute $pol$
+      create policy notifications_insert_managers on public.notifications
+        for insert to authenticated
+        with check (
+          class_id is not null
+          and public.can_manage_class(class_id)
+          and actor_id = (select auth.uid())
+        )
+    $pol$;
+    execute 'revoke all on table public.notifications from anon, authenticated';
+    execute 'grant select, insert on table public.notifications to authenticated';
+
+    notif_seq := pg_get_serial_sequence('public.notifications', 'id');
+    if notif_seq is not null then
+      execute format('grant usage, select on sequence %s to authenticated', notif_seq);
+    end if;
+  end if;
+
+  if to_regclass('public.notification_reads') is not null then
+    execute 'alter table public.notification_reads enable row level security';
+    execute 'drop policy if exists notification_reads_read_self on public.notification_reads';
+    execute $pol$
+      create policy notification_reads_read_self on public.notification_reads
+        for select to authenticated
+        using (user_id = (select auth.uid()))
+    $pol$;
+    execute 'drop policy if exists notification_reads_insert_self on public.notification_reads';
+    execute $pol$
+      create policy notification_reads_insert_self on public.notification_reads
+        for insert to authenticated
+        with check (
+          user_id = (select auth.uid())
+          and exists (
+            select 1 from public.notifications n
+            where n.id = notification_id
+              and (n.class_id is null or public.is_class_member(n.class_id))
+          )
+        )
+    $pol$;
+    execute 'drop policy if exists notification_reads_update_self on public.notification_reads';
+    execute $pol$
+      create policy notification_reads_update_self on public.notification_reads
+        for update to authenticated
+        using (user_id = (select auth.uid()))
+        with check (user_id = (select auth.uid()))
+    $pol$;
+    execute 'revoke all on table public.notification_reads from anon, authenticated';
+    execute 'grant select, insert, update on table public.notification_reads to authenticated';
+  end if;
+end;
+$$;
