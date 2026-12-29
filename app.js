@@ -98,7 +98,10 @@ var notificationsLoaded = false;
 var notificationsError = "";
 var notificationFilter = "all";
 var remoteSyncInFlight = false;
+var ptrActive = false;
 var lastRemoteSyncAt = 0;
+var isInitialLoading = false;
+var mutationInFlight = false;
 
 function isFormHash(hash) {
   return hash === "tambah" || hash === "jadwalform" || hash === "subjectform" || hash === "pengaturan";
@@ -1019,8 +1022,45 @@ function progressRing(done, total, size) {
   );
 }
 
+function prefersReducedMotion() {
+  return Boolean(
+    window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function setMorphButtonState(form, phase) {
+  if (!form) return;
+  var btn = form.querySelector('button[type="submit"]');
+  if (!btn) return;
+  if (!btn.dataset.idleHtml) {
+    btn.dataset.idleHtml = btn.innerHTML;
+  }
+  btn.classList.remove("is-saving", "is-saved");
+  if (phase === "saving") {
+    btn.disabled = true;
+    btn.classList.add("is-saving");
+    btn.innerHTML =
+      '<span class="btn-spinner" aria-hidden="true"></span><span>Menyinkronkan...</span>';
+  } else if (phase === "success") {
+    btn.disabled = true;
+    btn.classList.add("is-saved");
+    btn.innerHTML = ICON.check + "<span>Tersimpan</span>";
+  } else {
+    btn.disabled = false;
+    btn.innerHTML = btn.dataset.idleHtml;
+  }
+}
+
+function waitMs(ms) {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, prefersReducedMotion() ? Math.min(ms, 60) : ms);
+  });
+}
+
 async function saveTask(ev) {
   ev.preventDefault();
+  if (mutationInFlight) return;
   var f = ev.target;
   var subject = f.mk.value.trim(),
     dosen = f.dosen.value.trim(),
@@ -1029,6 +1069,8 @@ async function saveTask(ev) {
     time = f.jam.value,
     link = f.link.value.trim();
   if (!judul || !date || !time) return;
+  mutationInFlight = true;
+  setMorphButtonState(f, "saving");
   try {
     await ensureCanManageData();
     var oldTask = state.editingId
@@ -1081,9 +1123,14 @@ async function saveTask(ev) {
       });
     }
     save();
+    setMorphButtonState(f, "success");
+    await waitMs(380);
     location.hash = "#tugas";
   } catch (error) {
+    setMorphButtonState(f, "idle");
     showMutationError(error, "#tugas");
+  } finally {
+    mutationInFlight = false;
   }
 }
 
@@ -1110,6 +1157,7 @@ function editTask(id) {
 
 async function saveSchedule(ev) {
   ev.preventDefault();
+  if (mutationInFlight) return;
   var f = ev.target;
   var day = f.hari.value,
     start = f.mulai.value,
@@ -1118,6 +1166,8 @@ async function saveSchedule(ev) {
     dosen = f.dosen.value.trim(),
     room = f.ruang.value.trim();
   if (!subject || !start || !end) return;
+  mutationInFlight = true;
+  setMorphButtonState(f, "saving");
   try {
     await ensureCanManageData();
     var schedule = {
@@ -1172,9 +1222,14 @@ async function saveSchedule(ev) {
     }
     state.selectedDay = day;
     save();
+    setMorphButtonState(f, "success");
+    await waitMs(380);
     location.hash = "#jadwal";
   } catch (error) {
+    setMorphButtonState(f, "idle");
     showMutationError(error, "#jadwal");
+  } finally {
+    mutationInFlight = false;
   }
 }
 
@@ -1201,10 +1256,13 @@ function editSchedule(id) {
 
 async function saveSubject(ev) {
   ev.preventDefault();
+  if (mutationInFlight) return;
   var f = ev.target;
   var name = f.mk.value.trim(),
     dosen = f.dosen.value.trim();
   if (!name) return;
+  mutationInFlight = true;
+  setMorphButtonState(f, "saving");
   try {
     await ensureCanManageData();
     var subject = { name: name, dosen: dosen };
@@ -1251,9 +1309,14 @@ async function saveSubject(ev) {
       });
     }
     save();
+    setMorphButtonState(f, "success");
+    await waitMs(380);
     location.hash = "#kelas";
   } catch (error) {
+    setMorphButtonState(f, "idle");
     showMutationError(error, "#kelas");
+  } finally {
+    mutationInFlight = false;
   }
 }
 
@@ -1642,7 +1705,7 @@ function renderBeranda() {
 
   if (hero) {
     html +=
-      '<div class="hero-card">' +
+      '<div class="hero-card stagger-item" style="--stagger-index:0">' +
       ICON.heroGeo +
       '<div class="hero-top">' +
       '<span class="hero-badge"><span class="hero-dot" aria-hidden="true"></span>' +
@@ -1671,12 +1734,12 @@ function renderBeranda() {
       "</a></div></div>";
   } else {
     html +=
-      '<div class="card empty-state"><strong>Semua tugas selesai</strong>Waktunya istirahat sebentar.</div>';
+      '<div class="card empty-state stagger-item" style="--stagger-index:0"><strong>Semua tugas selesai</strong>Waktunya istirahat sebentar.</div>';
   }
 
   html +=
     '<div class="stats-grid">' +
-    '<button type="button" class="card card-interactive stat-card fx-btn" onclick="location.hash=\'#tugas\'">' +
+    '<button type="button" class="card card-interactive stat-card fx-btn stagger-item" style="--stagger-index:1" data-flip-key="stat-tasks" onclick="location.hash=\'#tugas\'">' +
     '<span class="stat-label">Tugas aktif</span>' +
     '<span class="stat-num">' +
     pending.length +
@@ -1684,7 +1747,7 @@ function renderBeranda() {
     '<span class="stat-sub">' +
     doneCount +
     " sudah selesai</span></button>" +
-    '<button type="button" class="card card-interactive stat-card fx-btn" onclick="goScheduleDay(\'' +
+    '<button type="button" class="card card-interactive stat-card fx-btn stagger-item" style="--stagger-index:2" data-flip-key="stat-agenda" onclick="goScheduleDay(\'' +
     agendaDay +
     "')\">" +
     '<span class="stat-label">' +
@@ -1707,11 +1770,15 @@ function renderBeranda() {
 
   if (agendaList.length) {
     html += '<div class="mini-timeline">';
-    agendaList.slice(0, 3).forEach(function (c) {
+    agendaList.slice(0, 3).forEach(function (c, idx) {
       var tone = subjectTone(c.subject);
       html +=
         '<div class="mini-item tone-' +
         tone +
+        ' stagger-item" style="--stagger-index:' +
+        Math.min(3 + idx, 6) +
+        '" data-flip-key="agenda-' +
+        c.id +
         '">' +
         '<span class="mini-dot tone-dot" aria-hidden="true"></span>' +
         '<div class="card card-interactive row">' +
@@ -1772,7 +1839,7 @@ function renderTugas() {
   html += renderBanner(toastMsg);
 
   html +=
-    '<div class="card row" style="gap:16px;justify-content:flex-start">' +
+    '<div class="card row stagger-item" style="gap:16px;justify-content:flex-start;--stagger-index:0" data-flip-key="tugas-progress">' +
     progressRing(doneCount, tasks.length, 54) +
     '<div class="flex-1">' +
     '<div class="item-title">' +
@@ -1792,7 +1859,7 @@ function renderTugas() {
     ["selesai", "Selesai", doneCount],
   ];
   html +=
-    '<div class="segmented" role="tablist" aria-label="Filter tugas">' +
+    '<div class="segmented stagger-item" style="--stagger-index:1" role="tablist" aria-label="Filter tugas">' +
     tabs
       .map(function (it) {
         var active = state.filter === it[0];
@@ -1819,13 +1886,17 @@ function renderTugas() {
     html +=
       '<div class="empty-state"><strong>Belum ada tugas</strong>Tidak ada tugas di kategori ini.</div>';
   }
-  filtered.forEach(function (t) {
+  filtered.forEach(function (t, idx) {
     var urgent = !t.done && daysLeft(t.date) <= 1;
     var labelMatkul = t.matkul || t.subject;
     var tone = subjectTone(labelMatkul);
     html +=
-      '<div class="card card-interactive task-card' +
+      '<div class="card card-interactive task-card stagger-item' +
       (t.done ? " is-done" : "") +
+      '" style="--stagger-index:' +
+      Math.min(2 + idx, 6) +
+      '" data-flip-key="task-' +
+      t.id +
       '">' +
       '<button type="button" class="check-btn fx-btn' +
       (t.done ? " is-checked" : "") +
@@ -1903,7 +1974,7 @@ function renderJadwal() {
   html += renderBanner(toastMsg);
 
   html +=
-    '<div class="week-strip" role="tablist" aria-label="Pilih hari">' +
+    '<div class="week-strip stagger-item" style="--stagger-index:0" role="tablist" aria-label="Pilih hari">' +
     week
       .map(function (d) {
         var active = state.selectedDay === d.key;
@@ -1953,10 +2024,14 @@ function renderJadwal() {
 
   if (items.length) {
     html += '<div class="stack">';
-    items.forEach(function (c) {
+    items.forEach(function (c, idx) {
       var tone = subjectTone(c.subject);
       html +=
-        '<div class="schedule-row">' +
+        '<div class="schedule-row stagger-item" style="--stagger-index:' +
+        Math.min(1 + idx, 6) +
+        '" data-flip-key="sched-' +
+        c.id +
+        '">' +
         '<div class="schedule-hours">' +
         '<span class="start">' +
         fmtTime(c.start) +
@@ -2082,7 +2157,9 @@ function renderKelas() {
       return mk === s.name.toLowerCase().trim();
     }).length;
     html +=
-      '<div class="card card-interactive row">' +
+      '<div class="card card-interactive row stagger-item" style="--stagger-index:' +
+      Math.min(i, 6) +
+      '">' +
       '<div class="row" style="justify-content:flex-start;flex:1;min-width:0">' +
       '<div class="subject-badge tone-' +
       tone +
@@ -2115,7 +2192,9 @@ function renderKelas() {
   }
 
   html +=
-    '<div class="card settings-card">' +
+    '<div class="card settings-card stagger-item" style="--stagger-index:' +
+    Math.min(state.subjects.length, 6) +
+    '">' +
     '<div class="settings-row">' +
     '<div class="row" style="justify-content:flex-start;flex:1;min-width:0">' +
     '<span class="settings-icon">' +
@@ -2156,14 +2235,14 @@ function renderPengaturan() {
   return (
     '<div class="page-head"><div><h1>Pengaturan</h1><p class="page-head-desc">Profil dan preferensi tampilan</p></div>' +
     '<a class="settings-back fx-btn" href="#kelas" aria-label="Kembali ke Kelas">' + ICON.back + '</a></div>' +
-    '<section class="section"><h3 class="section-title">Profil</h3>' +
+    '<section class="section stagger-item" style="--stagger-index:0"><h3 class="section-title">Profil</h3>' +
     '<div class="card settings-profile-card"><div class="row settings-profile-main">' +
     '<div class="avatar">' + escapeHtml(initialOf(state.profile.name)) + '</div>' +
     '<div class="flex-1"><div class="item-title">' + escapeHtml(state.profile.name) + '</div>' +
     '<div class="item-meta">' + (membershipRole === "admin" ? "Admin" : state.profile.role === "korti" ? "Korti" : "Mahasiswa") + ' &middot; Kelas ' + escapeHtml(className) + '</div></div></div>' +
     '<div class="settings-profile-email"><span>Email terdaftar</span><strong>' + escapeHtml(email) + '</strong></div>' +
     '</div></section>' +
-    '<section class="section"><h3 class="section-title">Nama panggilan</h3>' +
+    '<section class="section stagger-item" style="--stagger-index:1"><h3 class="section-title">Nama panggilan</h3>' +
     '<div class="card"><form class="form-stack" novalidate onsubmit="submitDisplayNameUpdate(event)">' +
     '<div class="group"><label for="displayName">Nama yang ditampilkan</label>' +
     '<input id="displayName" name="displayName" class="field" type="text" autocomplete="nickname" required value="' + escapeHtml(displayNameValue) +
@@ -2171,13 +2250,13 @@ function renderPengaturan() {
     '<div id="profileNameFeedback" class="profile-name-feedback' + (profileNameFeedbackType ? " is-" + profileNameFeedbackType : "") +
     '" role="' + (profileNameFeedbackType === "error" ? "alert" : "status") + '" aria-live="polite">' + escapeHtml(profileNameFeedback) + '</div>' +
     '<button type="submit" class="btn-primary fx-btn">Simpan</button></form></div></section>' +
-    '<section class="section theme-settings"><h3 class="section-title">Tema</h3>' +
+    '<section class="section theme-settings stagger-item" style="--stagger-index:2"><h3 class="section-title">Tema</h3>' +
     '<div class="theme-options" role="group" aria-label="Tema tampilan">' +
     [["dark", "Gelap"], ["light", "Terang"], ["auto", "Otomatis"]].map(function (option) {
       var icon = option[0] === "dark" ? ICON.moon : option[0] === "light" ? ICON.sun : ICON.autoTheme;
       return '<button type="button" class="theme-option' + (currentTheme === option[0] ? ' is-active' : '') + '" aria-pressed="' + (currentTheme === option[0]) + '" onclick="setTheme(\'' + option[0] + '\')">' + icon + '<span>' + option[1] + '</span></button>';
     }).join("") + '</div></section>' +
-    '<div class="settings-actions">' + logoutButton + '</div>'
+    '<div class="settings-actions stagger-item" style="--stagger-index:3">' + logoutButton + '</div>'
   );
 }
 
@@ -2231,7 +2310,7 @@ function renderTambah() {
     '<div class="group"><label for="link">Link pengumpulan (LMS)</label><input id="link" name="link" class="field" type="url" placeholder="https://lms.kampus.ac.id" value="' +
     (editing ? escapeHtml(editing.link) : "") +
     '"></div>' +
-    '<button type="submit" class="btn-primary fx-btn">' +
+    '<button type="submit" class="btn-primary btn-morph fx-btn">' +
     (editing ? "Simpan Perubahan" : "Simpan &amp; Sinkronkan ke Kelas") +
     "</button>" +
     (editing
@@ -2297,7 +2376,7 @@ function renderJadwalForm() {
     '<div class="group"><label for="ruang">Ruang / keterangan</label><input id="ruang" name="ruang" class="field" type="text" placeholder="Contoh: R305/GS atau Google Meet" value="' +
     (editing ? escapeHtml(editing.room) : "") +
     '"></div>' +
-    '<button type="submit" class="btn-primary fx-btn">' +
+    '<button type="submit" class="btn-primary btn-morph fx-btn">' +
     (editing ? "Simpan Perubahan" : "Simpan &amp; Sinkronkan ke Kelas") +
     "</button>" +
     (editing
@@ -2344,7 +2423,7 @@ function renderSubjectForm() {
     '<div class="group"><label for="dosen">Nama dosen</label><input id="dosen" name="dosen" class="field" type="text" placeholder="Contoh: Dr. Ari" value="' +
     (editing ? escapeHtml(editing.dosen) : "") +
     '"></div>' +
-    '<button type="submit" class="btn-primary fx-btn">' +
+    '<button type="submit" class="btn-primary btn-morph fx-btn">' +
     (editing ? "Simpan Perubahan" : "Simpan &amp; Sinkronkan ke Kelas") +
     "</button>" +
     (editing
@@ -2367,12 +2446,142 @@ var VIEWS = {
   subjectform: renderSubjectForm,
 };
 
+function renderSkeletonView(hash) {
+  var header =
+    '<div class="page-head">' +
+    '<div class="flex-1" style="display:grid;gap:8px">' +
+    '<div class="skeleton skeleton-line is-sm"></div>' +
+    '<div class="skeleton skeleton-line is-lg"></div>' +
+    "</div>" +
+    '<div class="skeleton skeleton-circle"></div>' +
+    "</div>";
+
+  if (hash === "tugas") {
+    return (
+      '<div class="view-stack" aria-busy="true" aria-label="Memuat daftar tugas">' +
+      header +
+      '<div class="card row" style="gap:16px">' +
+      '<div class="skeleton skeleton-circle" style="width:54px;height:54px"></div>' +
+      '<div class="flex-1" style="display:grid;gap:8px">' +
+      '<div class="skeleton skeleton-line is-md"></div>' +
+      '<div class="skeleton skeleton-line is-sm"></div></div></div>' +
+      '<div class="skeleton skeleton-pill" style="height:42px;border-radius:16px"></div>' +
+      '<div class="stack">' +
+      '<div class="card" style="display:grid;gap:10px"><div class="skeleton skeleton-line is-sm"></div><div class="skeleton skeleton-line is-md"></div><div class="skeleton skeleton-line"></div></div>' +
+      '<div class="card" style="display:grid;gap:10px"><div class="skeleton skeleton-line is-sm"></div><div class="skeleton skeleton-line is-md"></div><div class="skeleton skeleton-line"></div></div>' +
+      "</div></div>"
+    );
+  }
+
+  if (hash === "jadwal") {
+    return (
+      '<div class="view-stack" aria-busy="true" aria-label="Memuat jadwal">' +
+      header +
+      '<div class="week-strip">' +
+      '<div class="skeleton skeleton-pill" style="height:64px"></div>'.repeat(7) +
+      "</div>" +
+      '<div class="stack">' +
+      '<div class="card" style="display:grid;gap:10px"><div class="skeleton skeleton-line is-md"></div><div class="skeleton skeleton-line is-sm"></div></div>' +
+      '<div class="card" style="display:grid;gap:10px"><div class="skeleton skeleton-line is-md"></div><div class="skeleton skeleton-line is-sm"></div></div>' +
+      "</div></div>"
+    );
+  }
+
+  return (
+    '<div class="view-stack" aria-busy="true" aria-label="Memuat beranda">' +
+    header +
+    '<div class="card" style="height:156px;display:grid;gap:12px;align-content:center">' +
+    '<div class="skeleton skeleton-line is-sm"></div>' +
+    '<div class="skeleton skeleton-line is-lg"></div>' +
+    '<div class="skeleton skeleton-line is-md"></div></div>' +
+    '<div class="stats-grid">' +
+    '<div class="card" style="height:92px;display:grid;gap:8px"><div class="skeleton skeleton-line is-sm"></div><div class="skeleton skeleton-line is-lg"></div></div>' +
+    '<div class="card" style="height:92px;display:grid;gap:8px"><div class="skeleton skeleton-line is-sm"></div><div class="skeleton skeleton-line is-lg"></div></div>' +
+    "</div></div>"
+  );
+}
+
+function shouldRunFlip(animate, hash) {
+  if (animate) return false;
+  if (prefersReducedMotion()) return false;
+  if (isInitialLoading || ptrActive || remoteSyncInFlight) return false;
+  if (classMembersModalOpen || notificationModalOpen) return false;
+  if (isFormHash(hash)) return false;
+  return true;
+}
+
+function captureFlipRects(container) {
+  var rects = Object.create(null);
+  if (!container) return rects;
+  var nodes = container.querySelectorAll("[data-flip-key]");
+  for (var i = 0; i < nodes.length; i++) {
+    var el = nodes[i];
+    var key = el.getAttribute("data-flip-key");
+    if (!key) continue;
+    var rect = el.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) {
+      rects[key] = rect;
+    }
+  }
+  return rects;
+}
+
+function playFlip(container, firstRects) {
+  if (!container || !firstRects) return;
+  var nodes = container.querySelectorAll("[data-flip-key]");
+  var moved = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var el = nodes[i];
+    var key = el.getAttribute("data-flip-key");
+    var first = key ? firstRects[key] : null;
+    if (!first) continue;
+    var last = el.getBoundingClientRect();
+    var dx = first.left - last.left;
+    var dy = first.top - last.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    el.style.transition = "none";
+    el.style.transform = "translate3d(" + dx + "px, " + dy + "px, 0)";
+    moved.push(el);
+  }
+  if (!moved.length) return;
+  void container.offsetHeight;
+  requestAnimationFrame(function () {
+    for (var j = 0; j < moved.length; j++) {
+      (function (node) {
+        node.classList.add("is-flipping");
+        node.style.transition = "transform 0.34s var(--ease)";
+        node.style.transform = "";
+        var cleanup = function (ev) {
+          if (ev && ev.target !== node) return;
+          node.classList.remove("is-flipping");
+          node.style.transition = "";
+          node.removeEventListener("transitionend", cleanup);
+        };
+        node.addEventListener("transitionend", cleanup);
+        setTimeout(cleanup, 380);
+      })(moved[j]);
+    }
+  });
+}
+
 function render() {
   var decorLayer = document.getElementById("decorLayer");
   var navWrap = document.getElementById("navWrap");
   var navFade = document.getElementById("navFade");
   var bottomnav = document.getElementById("bottomnav");
   var content = document.getElementById("content");
+
+  if (isInitialLoading) {
+    var skelHash = (location.hash || "#beranda").replace("#", "");
+    decorLayer.classList.remove("is-onboarding");
+    content.classList.remove("is-onboarding");
+    navWrap.style.display = "block";
+    navFade.style.display = "block";
+    content.innerHTML = renderSkeletonView(skelHash);
+    bottomnav.innerHTML = renderNav(skelHash);
+    applyTheme(currentTheme);
+    return;
+  }
 
   if (
     window.RMCDB &&
@@ -2427,6 +2636,8 @@ function render() {
   if (!VIEWS[hash]) hash = "beranda";
 
   var animate = hash !== lastRenderedHash;
+  var useFlip = shouldRunFlip(animate, hash);
+  var firstRects = useFlip ? captureFlipRects(content) : null;
   lastRenderedHash = hash;
   content.innerHTML =
     '<div class="view-stack' +
@@ -2439,6 +2650,9 @@ function render() {
     "</div>" +
     (hash === "kelas" ? renderClassMembersModal() : "") +
     renderNotificationModal();
+  if (useFlip && firstRects) {
+    playFlip(content, firstRects);
+  }
   bottomnav.innerHTML = renderNav(hash);
   if (hash !== "kelas") state.toast = "";
   applyTheme(currentTheme);
@@ -2510,6 +2724,7 @@ async function initializeData() {
   } catch (error) { currentTheme = "dark"; }
   if (window.RMCDB && RMCDB.isConfigured()) {
     authRequired = true;
+    isInitialLoading = true;
     render();
     try {
       var session = await RMCDB.getSession();
@@ -2525,6 +2740,8 @@ async function initializeData() {
       authRequired = true;
       state.profile = null;
       authError = "Sesi tidak valid atau data kelas belum dapat dimuat. Silakan masuk kembali.";
+    } finally {
+      isInitialLoading = false;
     }
   }
   if (!location.hash) location.hash = "#beranda";
@@ -2568,3 +2785,138 @@ function applyRemoteState(remote, options) {
     refreshNotifications();
   }
 }
+
+/* Pull-to-refresh gesture & status indicator */
+(function initPullToRefresh() {
+  var startY = 0;
+  var startX = 0;
+  var pulling = false;
+  var syncing = false;
+  var pullDist = 0;
+  var THRESHOLD = 64;
+  var hideTimer = null;
+
+  function getEls() {
+    return {
+      indicator: document.getElementById("ptrIndicator"),
+      label: document.querySelector("#ptrIndicator .ptr-label"),
+      main: document.getElementById("content"),
+    };
+  }
+
+  function canPullNow(ev) {
+    if (syncing || remoteSyncInFlight || isInitialLoading) return false;
+    if (!window.RMCDB || !RMCDB.isConfigured()) return false;
+    if (authRequired || !supabaseSessionActive || !state.profile || membershipStatus !== "approved") return false;
+    if (classMembersModalOpen || notificationModalOpen) return false;
+    var activeHash = (location.hash || "#beranda").replace("#", "");
+    if (isFormHash(activeHash)) return false;
+    if ((window.scrollY || document.documentElement.scrollTop || 0) > 0) return false;
+    if (ev.target && ev.target.closest && ev.target.closest("input, textarea, select, .class-members-backdrop")) {
+      return false;
+    }
+    return true;
+  }
+
+  function updateIndicator(mode, text) {
+    var els = getEls();
+    if (!els.indicator || !els.label) return;
+    clearTimeout(hideTimer);
+    els.indicator.classList.remove("is-visible", "is-syncing", "is-done", "is-error");
+    if (mode === "hidden") {
+      els.indicator.setAttribute("aria-hidden", "true");
+      return;
+    }
+    els.indicator.setAttribute("aria-hidden", "false");
+    els.indicator.classList.add("is-visible");
+    if (mode === "syncing") els.indicator.classList.add("is-syncing");
+    if (mode === "done") els.indicator.classList.add("is-done");
+    if (mode === "error") els.indicator.classList.add("is-error");
+    els.label.textContent = text;
+  }
+
+  function resetPullOffset() {
+    var els = getEls();
+    if (els.main) {
+      els.main.style.transition = prefersReducedMotion() ? "" : "transform 0.28s var(--ease-spring)";
+      els.main.style.transform = "";
+    }
+  }
+
+  document.addEventListener("touchstart", function (ev) {
+    if (!ev.touches || ev.touches.length !== 1) return;
+    if (!canPullNow(ev)) return;
+    startY = ev.touches[0].clientY;
+    startX = ev.touches[0].clientX;
+    pulling = true;
+    pullDist = 0;
+  }, { passive: true });
+
+  document.addEventListener("touchmove", function (ev) {
+    if (!pulling || !ev.touches || ev.touches.length !== 1) return;
+    var dy = ev.touches[0].clientY - startY;
+    var dx = ev.touches[0].clientX - startX;
+    if (dy <= 0 || Math.abs(dx) > dy) {
+      if (pullDist > 0) {
+        pullDist = 0;
+        resetPullOffset();
+        updateIndicator("hidden", "");
+      }
+      return;
+    }
+    if ((window.scrollY || document.documentElement.scrollTop || 0) > 0) {
+      pulling = false;
+      resetPullOffset();
+      updateIndicator("hidden", "");
+      return;
+    }
+    pullDist = Math.min(96, dy * 0.48);
+    if (pullDist > 12) {
+      ptrActive = true;
+      var els = getEls();
+      if (els.main && !prefersReducedMotion()) {
+        els.main.style.transition = "none";
+        els.main.style.transform = "translateY(" + Math.round(pullDist * 0.55) + "px)";
+      }
+      updateIndicator(
+        "pull",
+        pullDist >= THRESHOLD ? "Lepas untuk menyinkronkan" : "Tarik untuk menyinkronkan"
+      );
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", async function () {
+    if (!pulling) return;
+    pulling = false;
+    var shouldSync = pullDist >= THRESHOLD;
+    pullDist = 0;
+    resetPullOffset();
+    if (!shouldSync) {
+      ptrActive = false;
+      updateIndicator("hidden", "");
+      return;
+    }
+    syncing = true;
+    ptrActive = true;
+    updateIndicator("syncing", "Menyinkronkan...");
+    var ok = await refreshRemoteState({ force: true, skipOnForms: true, silentOnError: true });
+    syncing = false;
+    ptrActive = false;
+    if (ok) {
+      updateIndicator("done", "✓ Tersinkron");
+      hideTimer = setTimeout(function () { updateIndicator("hidden", ""); }, 1100);
+    } else {
+      updateIndicator("error", "Gagal menyinkronkan");
+      hideTimer = setTimeout(function () { updateIndicator("hidden", ""); }, 1600);
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchcancel", function () {
+    if (!pulling) return;
+    pulling = false;
+    ptrActive = false;
+    pullDist = 0;
+    resetPullOffset();
+    updateIndicator("hidden", "");
+  }, { passive: true });
+})();
