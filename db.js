@@ -158,6 +158,7 @@
       date: due.getFullYear() + "-" + String(due.getMonth() + 1).padStart(2, "0") + "-" + String(due.getDate()).padStart(2, "0"),
       time: String(due.getHours()).padStart(2, "0") + ":" + String(due.getMinutes()).padStart(2, "0"),
       link: row.source_url || "",
+      description: row.description == null ? "" : String(row.description).trim(),
       done: Boolean(row.done),
     };
   }
@@ -171,6 +172,7 @@
       subject: row.course_name,
       dosen: row.instructor || "",
       room: row.room || "",
+      notes: row.notes == null ? "" : String(row.notes).trim(),
     };
   }
 
@@ -400,7 +402,7 @@
   }
 
   function taskValues(input, userId) {
-    return {
+    var values = {
       class_id: classId,
       course_name: input.matkul || input.subject,
       instructor: input.dosen || "",
@@ -410,6 +412,11 @@
       done: Boolean(input.done),
       updated_by: userId,
     };
+    if (Object.prototype.hasOwnProperty.call(input, "description")) {
+      var description = input.description == null ? "" : String(input.description).trim();
+      values.description = description || null;
+    }
+    return values;
   }
 
   async function saveTask(input, id) {
@@ -464,6 +471,10 @@
       room: input.room || "",
       updated_by: context.user.id,
     };
+    if (Object.prototype.hasOwnProperty.call(input, "notes")) {
+      var notes = input.notes == null ? "" : String(input.notes).trim();
+      values.notes = notes || null;
+    }
     var result;
     if (id) {
       delete values.class_id;
