@@ -10,6 +10,8 @@ var ICON = {
   settings:
     '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 0 0-1.72.53l-.05.06h-3.4l-.05-.07a1.7 1.7 0 0 0-1.72-.52l-.08.02-1.7-2.94.06-.06A1.7 1.7 0 0 0 9.7 15l-.02-.08-2.94-1.7.02-.08a1.7 1.7 0 0 0-.53-1.72l-.06-.05v-3.4l.07-.05a1.7 1.7 0 0 0 .52-1.72l-.02-.08 2.94-1.7.06.06a1.7 1.7 0 0 0 1.88.34l.08-.02 1.7-2.94.08.02a1.7 1.7 0 0 0 1.72-.53l.05-.06h3.4l.05.07a1.7 1.7 0 0 0 1.72.52l.08-.02 1.7 2.94-.06.06A1.7 1.7 0 0 0 21.3 7l.02.08 2.94 1.7-.02.08a1.7 1.7 0 0 0 .53 1.72l.06.05v3.4l-.07.05a1.7 1.7 0 0 0-.52 1.72z" transform="translate(-2.3 -2.3) scale(.88)"/></svg>',
   profile: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="7.5" r="4"/><path d="M3.5 21a8.5 8.5 0 0 1 17 0z"/></svg>',
+  eye: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/></svg>',
+  eyeOff: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 6.2A10.8 10.8 0 0 1 12 6c5.5 0 9 6 9 6a16 16 0 0 1-3.4 3.8"/><path d="M6.6 6.6C4.2 8 3 12 3 12s3.5 6 9 6a10.4 10.4 0 0 0 3.4-.6"/><path d="m9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg>',
   moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 15.1A8.5 8.5 0 0 1 8.9 3.7 8.7 8.7 0 1 0 20.3 15.1Z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>',
   autoTheme: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M12 7v4m-2-2h4"/></svg>',
@@ -80,6 +82,9 @@ var REMEMBER_EMAIL_KEY = "rmc_remember_email";
 var supabaseSessionActive = false;
 var authError = "";
 var authNotice = "";
+var authLoading = false;
+var authSlow = false;
+var authTimedOut = false;
 var localDemoOnboarding = false;
 var profileNameDraft = null;
 var profileNameFeedback = "";
@@ -99,6 +104,9 @@ var classMembersLoading = false;
 var classMembersLoaded = false;
 var classMembersError = "";
 var expiredTasksModalOpen = false;
+var activeCardDetail = null;
+var calendarFallbackUrl = "";
+var CALENDAR_FALLBACK_NOTICE = "Jika kalender tidak terbuka, salin tautannya.";
 var oldDoneExpanded = false;
 var notificationModalOpen = false;
 var notifications = [];
@@ -177,12 +185,20 @@ async function refreshNotifications(options) {
 }
 
 async function openNotifications() {
-  notificationModalOpen = true;
-  notificationFilter = "all";
-  notificationsLoading = true;
-  notificationsLoaded = false;
-  notificationsError = "";
-  render();
+  if (notificationModalOpen) return;
+  var trigger = document.querySelector(".notification-bell");
+  transitionSharedElement(
+    trigger,
+    function () { return document.querySelector(".notifications-modal"); },
+    function () {
+      notificationModalOpen = true;
+      notificationFilter = "all";
+      notificationsLoading = true;
+      notificationsLoaded = false;
+      notificationsError = "";
+    },
+    false,
+  );
   try {
     if (!window.RMCDB || !RMCDB.isConfigured()) {
       throw new Error("Notifikasi memerlukan koneksi Supabase.");
@@ -199,9 +215,16 @@ async function openNotifications() {
   }
 }
 
-function closeNotifications() {
-  notificationModalOpen = false;
-  render();
+function closeNotifications(afterClose) {
+  if (!notificationModalOpen) return;
+  var modal = document.querySelector(".notifications-modal");
+  transitionSharedElement(
+    modal,
+    function () { return document.querySelector(".notification-bell"); },
+    function () { notificationModalOpen = false; },
+    true,
+    afterClose,
+  );
 }
 
 function setNotificationFilter(filter) {
@@ -239,8 +262,9 @@ async function openNotification(itemId) {
     }
   }
   var page = String(item.notification.target_page || "").replace(/^#/, "");
-  closeNotifications();
-  if (VIEWS[page]) location.hash = "#" + page;
+  closeNotifications(function () {
+    if (VIEWS[page]) location.hash = "#" + page;
+  });
 }
 
 function notificationDate(value) {
@@ -276,7 +300,7 @@ function renderNotificationModal() {
       : '<div class="empty-state">Tidak ada notifikasi belum dibaca</div>';
   }
   return '<div class="class-members-backdrop notification-backdrop" role="presentation" onclick="if(event.target===this)closeNotifications()">' +
-    '<section class="class-members-modal notifications-modal" role="dialog" aria-modal="true" aria-labelledby="notificationsTitle">' +
+    '<section class="class-members-modal notifications-modal" role="dialog" aria-modal="true" aria-labelledby="notificationsTitle" tabindex="-1">' +
     '<div class="class-members-modal-head"><div><h2 id="notificationsTitle">Notifikasi</h2><p>' + unreadCount + ' belum dibaca</p></div>' +
     '<button type="button" class="modal-close" aria-label="Tutup" onclick="closeNotifications()">&times;</button></div>' +
     '<div class="notifications-toolbar"><div class="notification-filters" role="tablist" aria-label="Filter notifikasi">' +
@@ -285,6 +309,311 @@ function renderNotificationModal() {
     '<button type="button" class="btn-text mark-all-read"' + (unreadCount ? '' : ' disabled') + ' onclick="markAllNotificationsRead()">Tandai semua dibaca</button></div>' +
     body + '<div class="class-members-modal-actions"><button type="button" class="btn-soft fx-btn" onclick="closeNotifications()">Tutup</button></div>' +
     '</section></div>';
+}
+
+function findSharedElement(key, className) {
+  var elements = document.querySelectorAll("[data-shared-key]");
+  for (var i = 0; i < elements.length; i++) {
+    if (
+      elements[i].getAttribute("data-shared-key") === key &&
+      (!className || elements[i].classList.contains(className))
+    ) return elements[i];
+  }
+  return null;
+}
+
+function transitionTransform(fromRect, toRect) {
+  var scaleX = fromRect.width ? toRect.width / fromRect.width : 1;
+  var scaleY = fromRect.height ? toRect.height / fromRect.height : 1;
+  return "translate3d(" +
+    (toRect.left - fromRect.left) +
+    "px, " +
+    (toRect.top - fromRect.top) +
+    "px, 0) scale(" +
+    scaleX +
+    ", " +
+    scaleY +
+    ")";
+}
+
+function focusTransitionTarget(target) {
+  if (!target || typeof target.focus !== "function") return;
+  var focusTarget = target.classList.contains("class-members-modal")
+    ? target.querySelector(".modal-close") || target
+    : target;
+  focusTarget.focus();
+}
+
+function transitionSharedElement(source, targetResolver, update, isClosing, afterRender) {
+  var reducedMotion = prefersReducedMotion();
+  var canUseViewTransition =
+    !reducedMotion && typeof document.startViewTransition === "function";
+  if (canUseViewTransition) {
+    if (source) source.style.viewTransitionName = "shared-ui-element";
+    try {
+      var transition = document.startViewTransition(function () {
+        update();
+        render();
+        var target = targetResolver();
+        if (target) target.style.viewTransitionName = "shared-ui-element";
+        focusTransitionTarget(target);
+        if (afterRender) afterRender();
+      });
+      var clearNames = function () {
+        var named = document.querySelectorAll(
+          '[style*="view-transition-name: shared-ui-element"]',
+        );
+        for (var i = 0; i < named.length; i++) {
+          named[i].style.viewTransitionName = "";
+        }
+      };
+      transition.finished.then(clearNames, clearNames);
+      return;
+    } catch (error) {
+      console.warn("View Transition tidak dapat dijalankan; memakai fallback.", error);
+      if (source) source.style.viewTransitionName = "";
+    }
+  }
+
+  if (isClosing && !reducedMotion && source && source.animate) {
+    var destination = targetResolver();
+    var sourceRect = source.getBoundingClientRect();
+    var destinationRect = destination && destination.getBoundingClientRect();
+    var closeAnimations = [];
+    if (destinationRect) {
+      closeAnimations.push(source.animate(
+        [
+          { transform: "none", transformOrigin: "top left", opacity: 1 },
+          {
+            transform: transitionTransform(sourceRect, destinationRect),
+            transformOrigin: "top left",
+            opacity: 0.72,
+          },
+        ],
+        { duration: 340, easing: "cubic-bezier(0.2, 0.75, 0.25, 1)" },
+      ));
+    } else {
+      closeAnimations.push(source.animate(
+        [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(0.96)", opacity: 0 }],
+        { duration: 220, easing: "ease-in" },
+      ));
+    }
+    var closingBackdrop = source.closest(".class-members-backdrop");
+    if (closingBackdrop && closingBackdrop.animate) {
+      closeAnimations.push(closingBackdrop.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { duration: 220, easing: "ease-in" },
+      ));
+    }
+    Promise.all(closeAnimations.map(function (animation) {
+      return animation.finished.catch(function () { return null; });
+    })).then(function () {
+      update();
+      render();
+      focusTransitionTarget(targetResolver());
+      if (afterRender) afterRender();
+    });
+    return;
+  }
+
+  var sourceRect = source && source.getBoundingClientRect();
+  update();
+  render();
+  var target = targetResolver();
+  if (!reducedMotion && target && target.animate) {
+    var targetRect = target.getBoundingClientRect();
+    target.animate(
+      sourceRect
+        ? [
+            {
+              transform: transitionTransform(targetRect, sourceRect),
+              transformOrigin: "top left",
+              opacity: 0.72,
+            },
+            { transform: "none", transformOrigin: "top left", opacity: 1 },
+          ]
+        : [
+            { transform: "scale(0.96)", opacity: 0 },
+            { transform: "scale(1)", opacity: 1 },
+          ],
+      { duration: 340, easing: "cubic-bezier(0.2, 0.75, 0.25, 1)" },
+    );
+    var openingBackdrop = target.closest(".class-members-backdrop");
+    if (openingBackdrop && openingBackdrop.animate) {
+      openingBackdrop.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: 220, easing: "ease-out" },
+      );
+    }
+  }
+  focusTransitionTarget(target);
+  if (afterRender) afterRender();
+}
+
+function renderCardDetailModal() {
+  if (!activeCardDetail) return "";
+  var isTask = activeCardDetail.type === "task";
+  var item = isTask
+    ? state.tasks.find(function (task) {
+        return String(task.id) === String(activeCardDetail.id);
+      })
+    : state.schedule.find(function (schedule) {
+        return String(schedule.id) === String(activeCardDetail.id);
+      });
+  var key = (isTask ? "task-" : "sched-") + String(activeCardDetail.id);
+  var title = isTask ? "Detail Tugas" : "Detail Kelas";
+  var titleId = isTask ? "taskDetailTitle" : "scheduleDetailTitle";
+  var body;
+  if (!item) {
+    body = '<p class="detail-empty" role="status">Detail tidak lagi tersedia.</p>';
+  } else if (isTask) {
+    var taskLink = sanitizeHttpUrl(item.link);
+    var description = String(item.description || item.desc || item.details || "").trim();
+    body =
+      '<dl class="detail-fields">' +
+      '<div><dt>Mata kuliah</dt><dd>' + escapeHtml(item.matkul || item.subject || "—") + "</dd></div>" +
+      '<div><dt>Dosen</dt><dd>' + escapeHtml(item.dosen || "Belum ditentukan") + "</dd></div>" +
+      '<div><dt>Tenggat</dt><dd>' + escapeHtml(formatShortDate(item.date)) +
+      (item.time ? " · " + escapeHtml(fmtTime(item.time)) : "") + "</dd></div>" +
+      '<div class="detail-field-wide"><dt>Deskripsi</dt><dd>' +
+      escapeHtml(description || "Deskripsi belum tersedia.") + "</dd></div></dl>" +
+      (taskLink
+        ? '<a class="detail-external-link" href="' + escapeHtml(taskLink) +
+          '" target="_blank" rel="noopener noreferrer">Link pengumpulan ' + ICON.external + "</a>"
+        : '<p class="detail-empty">Link pengumpulan belum tersedia.</p>');
+  } else {
+    var room = String(item.room || "").trim();
+    var roomLink = sanitizeHttpUrl(room);
+    var notes = String(item.notes || item.note || item.description || "").trim();
+    body =
+      '<dl class="detail-fields">' +
+      '<div><dt>Jam</dt><dd>' + escapeHtml(fmtTime(item.start)) + "–" + escapeHtml(fmtTime(item.end)) + "</dd></div>" +
+      '<div><dt>Mata kuliah</dt><dd>' + escapeHtml(item.subject || "—") + "</dd></div>" +
+      '<div><dt>Dosen</dt><dd>' + escapeHtml(item.dosen || "Belum ditentukan") + "</dd></div>" +
+      '<div><dt>Ruang / link Meet</dt><dd>' +
+      (roomLink
+        ? '<a href="' + escapeHtml(roomLink) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(room) + " " + ICON.external + "</a>"
+        : escapeHtml(room || "Belum ditentukan")) +
+      "</dd></div>" +
+      '<div class="detail-field-wide"><dt>Catatan</dt><dd>' +
+      escapeHtml(notes || "Belum ada catatan tambahan.") + "</dd></div></dl>";
+  }
+
+  return (
+    '<div class="class-members-backdrop detail-backdrop" role="presentation" onclick="if(event.target===this)closeCardDetail()">' +
+    '<section class="class-members-modal detail-modal ' +
+    (isTask ? "task-detail-modal" : "schedule-detail-modal") +
+    '" role="dialog" aria-modal="true" aria-labelledby="' + titleId +
+    '" tabindex="-1" data-shared-key="' + escapeHtml(key) + '">' +
+    '<div class="class-members-modal-head"><div><h2 id="' + titleId + '">' +
+    title + "</h2><p>Informasi read-only</p></div>" +
+    '<button type="button" class="modal-close" aria-label="Tutup ' +
+    title.toLowerCase() + '" onclick="closeCardDetail()">&times;</button></div>' +
+    '<div class="detail-modal-body">' +
+    (item
+      ? '<h3 class="detail-primary-title">' +
+        escapeHtml(item.subject || item.title || item.matkul || "Kelas") + "</h3>" +
+        (isTask
+          ? ""
+          : '<p class="detail-date">' + escapeHtml(formatShortDate(activeCardDetail.dateStr)) + "</p>")
+      : "") +
+    body +
+    "</div></section></div>"
+  );
+}
+
+function activateCardDetail(ev, card) {
+  if (ev.target !== card || (ev.key !== "Enter" && ev.key !== " ")) return;
+  ev.preventDefault();
+  if (card.dataset.taskId) {
+    openTaskDetail(card.dataset.taskId, ev);
+  } else if (card.dataset.scheduleId) {
+    openScheduleDetail(card.dataset.scheduleId, card.dataset.scheduleDate, ev);
+  }
+}
+
+function isNestedCardAction(ev) {
+  return Boolean(
+    ev &&
+      ev.target &&
+      ev.target.closest &&
+      ev.target.closest("a, button, input, select, textarea"),
+  );
+}
+
+function handleTaskCardClick(id, ev) {
+  if (!state.profile || activeCardDetail || isNestedCardAction(ev)) return;
+  openTaskDetail(id, ev);
+}
+
+function activateTaskCard(ev, card) {
+  if (ev.target !== card || (ev.key !== "Enter" && ev.key !== " ")) return;
+  ev.preventDefault();
+  handleTaskCardClick(card.dataset.taskId, ev);
+}
+
+function openTaskDetail(id, ev) {
+  if (!state.profile || activeCardDetail) return;
+  if (ev && ev.type === "click" && isNestedCardAction(ev)) return;
+  var task = state.tasks.find(function (item) {
+    return String(item.id) === String(id);
+  });
+  if (!task) return;
+  var key = "task-" + String(task.id);
+  var source = ev && ev.currentTarget
+    ? ev.currentTarget
+    : findSharedElement(key, "task-detail-source");
+  transitionSharedElement(
+    source,
+    function () { return findSharedElement(key, "task-detail-modal"); },
+    function () { activeCardDetail = { type: "task", id: task.id }; },
+    false,
+  );
+}
+
+function openScheduleDetail(id, dateStr, ev) {
+  if (activeCardDetail || (ev && ev.type === "click" && isNestedCardAction(ev))) return;
+  var schedule = state.schedule.find(function (item) {
+    return String(item.id) === String(id);
+  });
+  if (!schedule) return;
+  var key = "sched-" + String(schedule.id);
+  var source = ev && ev.currentTarget
+    ? ev.currentTarget
+    : findSharedElement(key, "schedule-detail-source");
+  transitionSharedElement(
+    source,
+    function () { return findSharedElement(key, "schedule-detail-modal"); },
+    function () {
+      activeCardDetail = {
+        type: "schedule",
+        id: schedule.id,
+        dateStr: dateStr,
+      };
+    },
+    false,
+  );
+}
+
+function closeCardDetail() {
+  if (!activeCardDetail) return;
+  var detail = activeCardDetail;
+  var isTask = detail.type === "task";
+  var key = (isTask ? "task-" : "sched-") + String(detail.id);
+  var source = document.querySelector(
+    isTask ? ".task-detail-modal" : ".schedule-detail-modal",
+  );
+  transitionSharedElement(
+    source,
+    function () {
+      return findSharedElement(
+        key,
+        isTask ? "task-detail-source" : "schedule-detail-source",
+      );
+    },
+    function () { activeCardDetail = null; },
+    true,
+  );
 }
 
 function renderNotificationButton() {
@@ -636,19 +965,48 @@ function toggleRememberMe(checked) {
   saveRememberPreference(checked, emailVal);
 }
 
+function toggleAuthPassword(inputId, button) {
+  var input = document.getElementById(inputId);
+  if (!input || !button) return;
+  input.type = input.type === "password" ? "text" : "password";
+  var isPasswordVisible = input.type === "text";
+  var label = isPasswordVisible
+    ? "Sembunyikan kata sandi"
+    : "Tampilkan kata sandi";
+  button.setAttribute("aria-pressed", String(isPasswordVisible));
+  button.setAttribute("aria-label", label);
+  button.setAttribute("title", label);
+  button.innerHTML = isPasswordVisible ? ICON.eye : ICON.eyeOff;
+}
+
 async function submitSupabaseLogin(ev) {
   ev.preventDefault();
+  if (authLoading) return;
   if (blockUnconfiguredAuthSubmit()) return;
   var form = ev.target;
-  var button = form.querySelector('button[type="submit"]');
-  if (button) button.disabled = true;
   authPendingEmail = form.authEmail.value.trim();
+  var password = form.authPassword.value;
   var rememberChecked = Boolean(form.authRemember && form.authRemember.checked);
   saveRememberPreference(rememberChecked, authPendingEmail);
   authError = "";
   authNotice = "";
+  authLoading = true;
+  authSlow = false;
+  authTimedOut = false;
+  isInitialLoading = true;
+  render();
+  var slowTimer = setTimeout(function () {
+    if (!authLoading) return;
+    authSlow = true;
+    render();
+  }, 8000);
+  var timeoutTimer = setTimeout(function () {
+    if (!authLoading) return;
+    authTimedOut = true;
+    render();
+  }, 30000);
   try {
-    await RMCDB.signIn(authPendingEmail, form.authPassword.value);
+    await RMCDB.signIn(authPendingEmail, password);
     supabaseSessionActive = true;
     var remote = await RMCDB.sync();
     applyRemoteState(remote);
@@ -656,15 +1014,35 @@ async function submitSupabaseLogin(ev) {
     authRequired = false;
     authMode = "login";
     if (!location.hash) location.hash = "#beranda";
-    render();
   } catch (error) {
     authRequired = true;
     state.profile = null;
-    authError = "Email atau kata sandi tidak valid, atau akun belum memiliki akses kelas.";
-    render();
+    authError = isAuthNetworkError(error)
+      ? "Koneksi ke server gagal. Periksa jaringan, lalu coba masuk lagi."
+      : "Email atau kata sandi tidak valid, atau akun belum memiliki akses kelas.";
   } finally {
-    if (button) button.disabled = false;
+    clearTimeout(slowTimer);
+    clearTimeout(timeoutTimer);
+    authLoading = false;
+    authSlow = false;
+    authTimedOut = false;
+    isInitialLoading = false;
+    render();
   }
+}
+
+function isAuthNetworkError(error) {
+  var statusValue = error && error.status;
+  if (statusValue !== undefined && statusValue !== null) {
+    var status = Number(statusValue);
+    if (status === 0 || status >= 500) return true;
+  }
+  var message = String(
+    error && (error.message || error.error_description || error.code)
+      ? error.message || error.error_description || error.code
+      : error || "",
+  ).toLowerCase();
+  return /failed to fetch|network|offline|timeout|timed out|connection|load failed/.test(message);
 }
 
 function setAuthMode(mode) {
@@ -1000,25 +1378,42 @@ function toggleReminder() {
 }
 
 function parseLocalDateTime(dateStr, timeStr) {
-  var dateParts = String(dateStr || "").split("-");
-  var y = Number(dateParts[0]);
-  var m = Number(dateParts[1]);
-  var day = Number(dateParts[2]);
-  if (!y || !m || !day) {
-    var fallback = new Date();
-    y = fallback.getFullYear();
-    m = fallback.getMonth() + 1;
-    day = fallback.getDate();
-  }
-  var timeParts = String(timeStr || "09:00").replace(".", ":").split(":");
-  var hh = Number(timeParts[0]);
-  var mm = Number(timeParts[1]);
-  if (isNaN(hh) || hh < 0 || hh > 23) hh = 9;
-  if (isNaN(mm) || mm < 0 || mm > 59) mm = 0;
-  return new Date(y, m - 1, day, hh, mm, 0, 0);
+  var dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ""));
+  var timeParts = /^(\d{1,2})[:.](\d{2})(?::(\d{2}))?$/.exec(String(timeStr || ""));
+  if (!dateParts || !timeParts) return null;
+  var y = Number(dateParts[1]);
+  var m = Number(dateParts[2]);
+  var day = Number(dateParts[3]);
+  var hh = Number(timeParts[1]);
+  var mm = Number(timeParts[2]);
+  var ss = Number(timeParts[3] || 0);
+  if (
+    y < 1000 ||
+    m < 1 ||
+    m > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hh < 0 ||
+    hh > 23 ||
+    mm < 0 ||
+    mm > 59 ||
+    ss < 0 ||
+    ss > 59
+  ) return null;
+  var result = new Date(y, m - 1, day, hh, mm, ss, 0);
+  if (
+    result.getFullYear() !== y ||
+    result.getMonth() !== m - 1 ||
+    result.getDate() !== day ||
+    result.getHours() !== hh ||
+    result.getMinutes() !== mm ||
+    result.getSeconds() !== ss
+  ) return null;
+  return result;
 }
 
 function formatGCalDateTime(d) {
+  if (!(d instanceof Date) || isNaN(d.getTime())) return "";
   return (
     d.getFullYear() +
     String(d.getMonth() + 1).padStart(2, "0") +
@@ -1026,8 +1421,19 @@ function formatGCalDateTime(d) {
     "T" +
     String(d.getHours()).padStart(2, "0") +
     String(d.getMinutes()).padStart(2, "0") +
-    "00"
+    String(d.getSeconds()).padStart(2, "0")
   );
+}
+
+function localCalendarTimeZone() {
+  try {
+    var timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    return /^(?:UTC|[A-Za-z_+-]+(?:\/[A-Za-z0-9_+.-]+)+)$/.test(timeZone)
+      ? timeZone
+      : "";
+  } catch (error) {
+    return "";
+  }
 }
 
 function sanitizeHttpUrl(raw) {
@@ -1036,10 +1442,20 @@ function sanitizeHttpUrl(raw) {
 }
 
 function buildGoogleCalendarUrl(opts) {
+  if (
+    !opts ||
+    !(opts.start instanceof Date) ||
+    !(opts.end instanceof Date) ||
+    isNaN(opts.start.getTime()) ||
+    isNaN(opts.end.getTime()) ||
+    opts.end.getTime() <= opts.start.getTime()
+  ) return "";
   var params = new URLSearchParams();
   params.set("action", "TEMPLATE");
   params.set("text", String(opts.title || "RemindMe Campus"));
   params.set("dates", formatGCalDateTime(opts.start) + "/" + formatGCalDateTime(opts.end));
+  var timeZone = localCalendarTimeZone();
+  if (timeZone) params.set("ctz", timeZone);
   if (opts.includeDetails) {
     if (opts.details) params.set("details", opts.details);
     if (opts.location) params.set("location", opts.location);
@@ -1049,6 +1465,7 @@ function buildGoogleCalendarUrl(opts) {
 
 function buildTaskCalendarUrl(task) {
   var start = parseLocalDateTime(task.date, task.time);
+  if (!start) return "";
   var end = new Date(start.getTime() + 30 * 60000);
   var includeDetails = getCalendarIncludeDetails();
   var lines = [];
@@ -1071,6 +1488,7 @@ function buildTaskCalendarUrl(task) {
 function buildScheduleCalendarUrl(item, dateStr) {
   var start = parseLocalDateTime(dateStr, item.start);
   var end = parseLocalDateTime(dateStr, item.end);
+  if (!start || !end) return "";
   if (end.getTime() <= start.getTime()) {
     end = new Date(start.getTime() + 60 * 60000);
   }
@@ -1088,6 +1506,48 @@ function buildScheduleCalendarUrl(item, dateStr) {
     includeDetails: includeDetails,
     details: lines.join("\n"),
     location: includeDetails ? String(item.room || "").trim() : "",
+  });
+}
+
+function openCalendarIntent(ev, url) {
+  if (ev) ev.preventDefault();
+  var safeUrl = sanitizeHttpUrl(url);
+  if (!safeUrl || safeUrl.indexOf("https://calendar.google.com/calendar/render?") !== 0) {
+    state.toast = "Link Google Calendar tidak valid.";
+    calendarFallbackUrl = "";
+    render();
+    return false;
+  }
+  calendarFallbackUrl = safeUrl;
+  try {
+    window.open(safeUrl, "_blank", "noopener,noreferrer");
+    state.toast = CALENDAR_FALLBACK_NOTICE;
+  } catch (error) {
+    console.warn("Google Calendar tidak dapat dibuka.", error);
+    state.toast = "Google Calendar tidak dapat dibuka. Salin link untuk melanjutkan.";
+  }
+  render();
+  return false;
+}
+
+function copyCalendarLink() {
+  var url = calendarFallbackUrl;
+  if (!url) return;
+  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+    window.prompt("Salin link Google Calendar:", url);
+    calendarFallbackUrl = "";
+    state.toast = "Link kalender siap disalin.";
+    render();
+    return;
+  }
+  navigator.clipboard.writeText(url).then(function () {
+    calendarFallbackUrl = "";
+    state.toast = "Link kalender berhasil disalin.";
+    render();
+  }).catch(function (error) {
+    console.warn("Link kalender tidak dapat disalin.", error);
+    state.toast = "Gagal menyalin link kalender. Coba lagi atau salin dari halaman Google Calendar.";
+    render();
   });
 }
 
@@ -1563,7 +2023,7 @@ function renderOnboarding() {
     '<div class="onboarding view-enter">' +
     '<div class="ob-hero">' +
     '<div class="ob-logo">' +
-    '<img src="assets/icons/Desain%20tanpa%20judul.png?v=10" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
+    '<img src="assets/icons/Desain%20tanpa%20judul.png?v=15" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
     "</div>" +
     '<span class="ob-chip">' +
     getClassSyncLabel() +
@@ -1697,6 +2157,10 @@ function renderAuthView() {
     '<div class="group"><label for="authEmail">Email</label><input id="authEmail" name="authEmail" class="field" type="email" autocomplete="email" required value="' +
     escapeHtml(authPendingEmail) +
     '"></div>';
+  var loginEmailField =
+    '<div class="group"><label for="authEmail">Email</label><input id="authEmail" name="authEmail" class="field" type="email" autocomplete="username" required value="' +
+    escapeHtml(authPendingEmail) +
+    '"></div>';
   var form;
 
   if (authMode === "register") {
@@ -1704,7 +2168,9 @@ function renderAuthView() {
       '<form class="form-stack" onsubmit="submitSupabaseRegister(event)">' +
       '<div class="group"><label for="authName">Nama panggilan</label><input id="authName" name="authName" class="field" type="text" autocomplete="name" required maxlength="100"></div>' +
       emailField +
-      '<div class="group"><label for="authPassword">Password</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
+      '<div class="group"><label for="authPassword">Password</label><div class="password-input-wrap"><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required><button type="button" class="password-toggle" aria-label="Tampilkan kata sandi" title="Tampilkan kata sandi" aria-pressed="false" onclick="toggleAuthPassword(\'authPassword\', this)">' +
+      ICON.eyeOff +
+      "</button></div></div>" +
       '<button type="submit" class="btn-primary fx-btn">Daftar &amp; Konfirmasi Email</button></form>';
   } else if (authMode === "verify") {
     form =
@@ -1722,20 +2188,26 @@ function renderAuthView() {
   } else if (authMode === "reset") {
     form =
       '<form class="form-stack" onsubmit="submitSupabaseReset(event)">' +
-      '<div class="group"><label for="authPassword">Password baru</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
-      '<div class="group"><label for="authPasswordConfirm">Konfirmasi password baru</label><input id="authPasswordConfirm" name="authPasswordConfirm" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
+      '<div class="group"><label for="authPassword">Password baru</label><div class="password-input-wrap"><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required><button type="button" class="password-toggle" aria-label="Tampilkan kata sandi" title="Tampilkan kata sandi" aria-pressed="false" onclick="toggleAuthPassword(\'authPassword\', this)">' +
+      ICON.eyeOff +
+      "</button></div></div>" +
+      '<div class="group"><label for="authPasswordConfirm">Konfirmasi password baru</label><div class="password-input-wrap"><input id="authPasswordConfirm" name="authPasswordConfirm" class="field" type="password" autocomplete="new-password" minlength="6" required><button type="button" class="password-toggle" aria-label="Tampilkan kata sandi" title="Tampilkan kata sandi" aria-pressed="false" onclick="toggleAuthPassword(\'authPasswordConfirm\', this)">' +
+      ICON.eyeOff +
+      "</button></div></div>" +
       '<button type="submit" class="btn-primary fx-btn">Simpan Password Baru</button></form>';
   } else {
     form =
       '<form class="form-stack" onsubmit="submitSupabaseLogin(event)">' +
-      emailField +
-      '<div class="group"><label for="authPassword">Password</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="current-password" required></div>' +
+      loginEmailField +
+      '<div class="group"><label for="authPassword">Password</label><div class="password-input-wrap"><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="current-password" required><button type="button" class="password-toggle" aria-label="Tampilkan kata sandi" title="Tampilkan kata sandi" aria-pressed="false" onclick="toggleAuthPassword(\'authPassword\', this)">' +
+      ICON.eyeOff +
+      "</button></div></div>" +
       '<button type="submit" class="btn-primary fx-btn">Masuk</button>' +
-      '<label class="remember-me-row" for="authRemember">' +
+      '<div class="remember-me-group"><label class="remember-me-row" for="authRemember">' +
       '<input id="authRemember" name="authRemember" type="checkbox"' +
       (rememberMe ? " checked" : "") +
-      ' onchange="toggleRememberMe(this.checked)">' +
-      '<span>Ingatkan saya</span></label>' +
+      ' aria-describedby="authRememberHint" onchange="toggleRememberMe(this.checked)">' +
+      '<span>Ingatkan saya</span></label><p id="authRememberHint" class="remember-me-hint">Password tidak disimpan; hanya email yang diingat.</p></div>' +
       '<button type="button" class="btn-text fx-btn" onclick="setAuthMode(\'forgot\')">Lupa kata sandi?</button></form>';
   }
 
@@ -1743,7 +2215,7 @@ function renderAuthView() {
     '<div class="onboarding view-enter">' +
     '<div class="ob-hero">' +
     '<div class="ob-logo">' +
-    '<img src="assets/icons/Desain%20tanpa%20judul.png?v=10" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
+    '<img src="assets/icons/Desain%20tanpa%20judul.png?v=15" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
     "</div>" +
     '<span class="ob-chip">' +
     getClassSyncLabel() +
@@ -1771,9 +2243,6 @@ function renderAuthView() {
     (authMode !== "login" && authMode !== "register"
       ? '<button type="button" class="btn-soft fx-btn" onclick="setAuthMode(\'login\')">Kembali ke Masuk</button>'
       : "") +
-    (supabaseSessionActive
-      ? '<button type="button" class="btn-soft fx-btn" onclick="signOutSupabase()">Keluar</button>'
-      : "") +
     "</div></div>"
   );
 }
@@ -1785,7 +2254,11 @@ function renderBanner(msg) {
     ICON.checkCircle +
     "<span>" +
     escapeHtml(msg) +
-    "</span></div>"
+    "</span>" +
+    (msg === CALENDAR_FALLBACK_NOTICE && calendarFallbackUrl
+      ? '<button type="button" class="calendar-copy-link" onclick="copyCalendarLink()">Salin link kalender</button>'
+      : "") +
+    "</div>"
   );
 }
 
@@ -2010,8 +2483,27 @@ function renderBeranda() {
     "</div></div>";
 
   if (hero) {
+    var canOpenHeroDetail = state.profile.role !== "korti";
+    var heroKey = "task-" + String(hero.id);
+    var isHeroDetailOrigin =
+      activeCardDetail &&
+      activeCardDetail.type === "task" &&
+      String(activeCardDetail.id) === String(hero.id);
     html +=
-      '<div class="hero-card stagger-item" style="--stagger-index:0">' +
+      '<div class="hero-card stagger-item' +
+      (canOpenHeroDetail ? " task-detail-source" : "") +
+      (isHeroDetailOrigin ? " is-detail-origin" : "") +
+      '" style="--stagger-index:0"' +
+      (canOpenHeroDetail
+        ? ' role="article" tabindex="0" aria-label="Buka detail tugas: ' +
+          escapeHtml(hero.subject) +
+          '. Tekan Enter atau Spasi untuk membuka." data-shared-key="' +
+          escapeHtml(heroKey) +
+          '" data-task-id="' +
+          escapeHtml(String(hero.id)) +
+          '" onclick="openTaskDetail(this.dataset.taskId,event)" onkeydown="activateCardDetail(event,this)"'
+        : "") +
+      ">" +
       ICON.heroGeo +
       '<div class="hero-top">' +
       '<span class="hero-badge"><span class="hero-dot" aria-hidden="true"></span>' +
@@ -2075,9 +2567,18 @@ function renderBeranda() {
     '<a href="#jadwal" class="link fx-btn">Lihat semua</a></div>';
 
   if (agendaList.length) {
+    var agendaDate = weekDates().find(function (date) {
+      return date.key === agendaDay;
+    });
+    var agendaDateStr = agendaDate ? agendaDate.dateStr : todayPlus(0);
     html += '<div class="mini-timeline">';
     agendaList.slice(0, 3).forEach(function (c, idx) {
       var tone = subjectTone(c.subject);
+      var scheduleKey = "sched-" + String(c.id);
+      var isScheduleDetailOrigin =
+        activeCardDetail &&
+        activeCardDetail.type === "schedule" &&
+        String(activeCardDetail.id) === String(c.id);
       html +=
         '<div class="mini-item tone-' +
         tone +
@@ -2087,7 +2588,17 @@ function renderBeranda() {
         c.id +
         '">' +
         '<span class="mini-dot tone-dot" aria-hidden="true"></span>' +
-        '<div class="card card-interactive row">' +
+        '<div class="card card-interactive row mini-schedule-card schedule-detail-source' +
+        (isScheduleDetailOrigin ? " is-detail-origin" : "") +
+        '" role="article" tabindex="0" aria-label="Buka detail kelas: ' +
+        escapeHtml(c.subject) +
+        '. Tekan Enter atau Spasi untuk membuka." data-shared-key="' +
+        escapeHtml(scheduleKey) +
+        '" data-schedule-id="' +
+        escapeHtml(String(c.id)) +
+        '" data-schedule-date="' +
+        escapeHtml(agendaDateStr) +
+        '" onclick="openScheduleDetail(this.dataset.scheduleId,this.dataset.scheduleDate,event)" onkeydown="activateCardDetail(event,this)">' +
         '<div class="flex-1">' +
         '<div class="item-title">' +
         escapeHtml(c.subject) +
@@ -2210,14 +2721,31 @@ function renderTugas() {
     var urgent = !t.done && daysLeft(t.date) <= 1;
     var labelMatkul = t.matkul || t.subject;
     var tone = subjectTone(labelMatkul);
+    var taskKey = "task-" + String(t.id);
+    var isTaskDetailOrigin =
+      activeCardDetail &&
+      activeCardDetail.type === "task" &&
+      String(activeCardDetail.id) === String(t.id);
+    var calendarUrl = buildTaskCalendarUrl(t);
+    var safeTaskLink = sanitizeHttpUrl(t.link);
     html +=
       '<div class="card card-interactive task-card stagger-item' +
+      " task-detail-source" +
       (t.done ? " is-done" : "") +
+      (isTaskDetailOrigin ? " is-detail-origin" : "") +
       '" style="--stagger-index:' +
       Math.min(2 + idx, 6) +
       '" data-flip-key="task-' +
-      t.id +
-      '">' +
+      escapeHtml(String(t.id)) +
+      '" data-task-id="' +
+      escapeHtml(String(t.id)) +
+      '" data-shared-key="' +
+      escapeHtml(taskKey) +
+      '" role="article" tabindex="0" aria-label="Buka detail tugas: ' +
+      escapeHtml(t.subject) +
+      '. Tekan Enter atau Spasi untuk membuka detail."' +
+      ' onclick="handleTaskCardClick(this.dataset.taskId,event)" onkeydown="activateTaskCard(event,this)"' +
+      ">" +
       '<button type="button" class="check-btn fx-btn' +
       (t.done ? " is-checked" : "") +
       '" aria-label="Tandai selesai: ' +
@@ -2244,13 +2772,16 @@ function renderTugas() {
           '">' +
           deadlineLabel(t) +
           "</span>" +
-          '<a class="cal-icon-btn fx-btn" href="' +
-          escapeHtml(buildTaskCalendarUrl(t)) +
-          '" target="_blank" rel="noopener noreferrer" aria-label="Tambah ke Google Calendar: ' +
-          escapeHtml(t.subject) +
-          '" title="Tambah ke Google Calendar">' +
-          ICON.calendarAdd +
-          "</a></span>") +
+          (calendarUrl
+            ? '<a class="cal-icon-btn fx-btn" href="' +
+              escapeHtml(calendarUrl) +
+              '" onclick="openCalendarIntent(event,this.href)" target="_blank" rel="noopener noreferrer" aria-label="Tambah ke Google Calendar: ' +
+              escapeHtml(t.subject) +
+              '" title="Tambah ke Google Calendar">' +
+              ICON.calendarAdd +
+              "</a>"
+            : "") +
+          "</span>") +
       "</div>" +
       '<div class="item-title' +
       (t.done ? " is-done" : "") +
@@ -2267,11 +2798,14 @@ function renderTugas() {
           t.id +
           ')">Edit</button>'
         : "") +
-      '<a class="link fx-btn" href="' +
-      encodeURI(t.link) +
-      '" target="_blank" rel="noopener">Link ' +
-      ICON.external +
-      "</a></span></div></div></div>";
+      (safeTaskLink
+        ? '<a class="link fx-btn" href="' +
+          escapeHtml(safeTaskLink) +
+          '" target="_blank" rel="noopener noreferrer">Link ' +
+          ICON.external +
+          "</a>"
+        : "") +
+      "</span></div></div></div>";
   });
   if (state.filter === "selesai" && oldDone.length > 0) {
     html +=
@@ -2401,6 +2935,12 @@ function renderJadwal() {
     html += '<div class="stack">';
     items.forEach(function (c, idx) {
       var tone = subjectTone(c.subject);
+      var scheduleKey = "sched-" + String(c.id);
+      var isScheduleDetailOrigin =
+        activeCardDetail &&
+        activeCardDetail.type === "schedule" &&
+        String(activeCardDetail.id) === String(c.id);
+      var calendarUrl = buildScheduleCalendarUrl(c, selectedDateStr);
       html +=
         '<div class="schedule-row stagger-item" style="--stagger-index:' +
         Math.min(1 + idx, 6) +
@@ -2416,19 +2956,30 @@ function renderJadwal() {
         "</span></div>" +
         '<div class="schedule-block tone-' +
         tone +
-        '">' +
+        (isScheduleDetailOrigin ? " is-detail-origin" : "") +
+        ' schedule-detail-source" role="article" tabindex="0" aria-label="Buka detail kelas: ' +
+        escapeHtml(c.subject) +
+        '. Tekan Enter atau Spasi untuk membuka." data-shared-key="' +
+        escapeHtml(scheduleKey) +
+        '" data-schedule-id="' +
+        escapeHtml(String(c.id)) +
+        '" data-schedule-date="' +
+        escapeHtml(selectedDateStr) +
+        '" onclick="openScheduleDetail(this.dataset.scheduleId,this.dataset.scheduleDate,event)" onkeydown="activateCardDetail(event,this)">' +
         '<div class="schedule-block-head">' +
         '<div class="schedule-block-title">' +
         escapeHtml(c.subject) +
         "</div>" +
         '<span class="schedule-head-actions">' +
-        '<a class="schedule-cal-btn fx-btn" href="' +
-        escapeHtml(buildScheduleCalendarUrl(c, selectedDateStr)) +
-        '" target="_blank" rel="noopener noreferrer" aria-label="Tambah ke Google Calendar: ' +
-        escapeHtml(c.subject) +
-        '" title="Tambah ke Google Calendar">' +
-        ICON.calendarAdd +
-        "</a>" +
+        (calendarUrl
+          ? '<a class="schedule-cal-btn fx-btn" href="' +
+            escapeHtml(calendarUrl) +
+            '" onclick="openCalendarIntent(event,this.href)" target="_blank" rel="noopener noreferrer" aria-label="Tambah ke Google Calendar: ' +
+            escapeHtml(c.subject) +
+            '" title="Tambah ke Google Calendar">' +
+            ICON.calendarAdd +
+            "</a>"
+          : "") +
         (state.profile.role === "korti"
           ? '<button type="button" class="btn-block-edit fx-btn" onclick="editSchedule(' +
             c.id +
@@ -2838,6 +3389,31 @@ var VIEWS = {
   subjectform: renderSubjectForm,
 };
 
+function renderAuthLoadingSkeleton() {
+  var message = authTimedOut
+    ? "Permintaan masuk melewati 30 detik. Periksa jaringan, lalu muat ulang untuk mencoba lagi."
+    : authSlow
+      ? "Koneksi lambat. Permintaan masuk masih diproses; pastikan jaringan tetap aktif."
+      : "Sedang memeriksa akun Anda...";
+  return (
+    '<div class="onboarding auth-loading-state" role="status" aria-live="polite" aria-busy="true">' +
+    '<div class="ob-hero"><div class="ob-logo"><div class="skeleton skeleton-circle"></div></div>' +
+    '<div class="skeleton skeleton-line is-sm"></div><div class="skeleton skeleton-line is-lg"></div>' +
+    '<div class="skeleton skeleton-line is-md"></div></div>' +
+    '<div class="card ob-card auth-loading-card"><div class="auth-loading-message">' +
+    (authTimedOut ? "" : '<span class="btn-spinner" aria-hidden="true"></span>') +
+    "<strong>" +
+    message +
+    "</strong></div>" +
+    '<div class="skeleton skeleton-pill" style="height:46px"></div>' +
+    '<div class="skeleton skeleton-line is-md"></div>' +
+    (authTimedOut
+      ? '<button type="button" class="btn-primary fx-btn" onclick="location.reload()">Muat ulang</button>'
+      : "") +
+    "</div></div>"
+  );
+}
+
 function renderSkeletonView(hash) {
   var header =
     '<div class="page-head">' +
@@ -2959,6 +3535,16 @@ function playFlip(container, firstRects) {
 function syncModalScrollLock(locked) {
   document.documentElement.classList.toggle("modal-open", Boolean(locked));
   document.body.classList.toggle("modal-open", Boolean(locked));
+  var background = document.querySelectorAll("#content > .view-stack, #navWrap");
+  for (var i = 0; i < background.length; i++) {
+    if (locked) {
+      background[i].setAttribute("inert", "");
+      background[i].setAttribute("aria-hidden", "true");
+    } else {
+      background[i].removeAttribute("inert");
+      background[i].removeAttribute("aria-hidden");
+    }
+  }
 }
 
 function render() {
@@ -2971,12 +3557,21 @@ function render() {
   if (isInitialLoading) {
     var skelHash = (location.hash || "#beranda").replace("#", "");
     syncModalScrollLock(false);
-    decorLayer.classList.remove("is-onboarding");
-    content.classList.remove("is-onboarding");
-    navWrap.style.display = "block";
-    navFade.style.display = "block";
-    content.innerHTML = renderSkeletonView(skelHash);
-    bottomnav.innerHTML = renderNav(skelHash);
+    if (authLoading) {
+      decorLayer.classList.add("is-onboarding");
+      content.classList.add("is-onboarding");
+      navWrap.style.display = "none";
+      navFade.style.display = "none";
+      bottomnav.innerHTML = "";
+      content.innerHTML = renderAuthLoadingSkeleton();
+    } else {
+      decorLayer.classList.remove("is-onboarding");
+      content.classList.remove("is-onboarding");
+      navWrap.style.display = "block";
+      navFade.style.display = "block";
+      content.innerHTML = renderSkeletonView(skelHash);
+      bottomnav.innerHTML = renderNav(skelHash);
+    }
     applyTheme(currentTheme);
     return;
   }
@@ -3050,12 +3645,14 @@ function render() {
     VIEWS[hash]() +
     "</div>" +
     (hash === "kelas" ? renderClassMembersModal() + renderExpiredTasksModal() : "") +
+    renderCardDetailModal() +
     renderNotificationModal();
   if (useFlip && firstRects) {
     playFlip(content, firstRects);
   }
   syncModalScrollLock(
     notificationModalOpen ||
+      activeCardDetail ||
       (hash === "kelas" && (classMembersModalOpen || expiredTasksModalOpen))
   );
   bottomnav.innerHTML = renderNav(hash);
@@ -3090,6 +3687,38 @@ document.addEventListener(
   },
   { passive: true },
 );
+
+document.addEventListener("keydown", function (ev) {
+  if (!document.documentElement.classList.contains("modal-open")) return;
+  var dialog = document.querySelector(".class-members-backdrop [role='dialog']");
+  if (!dialog) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    if (notificationModalOpen) closeNotifications();
+    else if (activeCardDetail) closeCardDetail();
+    else if (classMembersModalOpen) closeClassMembers();
+    else if (expiredTasksModalOpen) closeExpiredTasks();
+    return;
+  }
+  if (ev.key !== "Tab") return;
+  var focusable = dialog.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  );
+  if (!focusable.length) {
+    ev.preventDefault();
+    dialog.focus();
+    return;
+  }
+  var first = focusable[0];
+  var last = focusable[focusable.length - 1];
+  if (ev.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+    ev.preventDefault();
+    first.focus();
+  }
+});
 
 window.addEventListener("hashchange", function () {
   render();
