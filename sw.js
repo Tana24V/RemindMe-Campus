@@ -1,5 +1,5 @@
 /* Increment the version whenever a cached shell asset changes. */
-const CACHE_NAME = "remindme-campus-shell-v8";
+const CACHE_NAME = "remindme-campus-shell-v10";
 const APP_BASE = new URL("./", self.location.href);
 const SHELL_ASSETS = [
   "./",
@@ -12,7 +12,8 @@ const SHELL_ASSETS = [
   "./assets/icons/icon-512.png",
   "./assets/icons/icon-maskable-192.png",
   "./assets/icons/icon-maskable-512.png",
-  "./assets/icons/apple-touch-icon.png"
+  "./assets/icons/apple-touch-icon.png",
+  "./assets/icons/Desain tanpa judul.png"
 ];
 const CACHEABLE_PATHS = new Set(SHELL_ASSETS.map(function (path) {
   return new URL(path, APP_BASE).pathname;
