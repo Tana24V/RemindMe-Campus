@@ -23,6 +23,8 @@ var ICON = {
   back: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
   external:
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>',
+  calendarAdd:
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.5v3M16 3.5v3M12 13v4.5M9.75 15.25h4.5"/></svg>',
   heroGeo:
     '<svg class="hero-geo" viewBox="0 0 120 120" fill="none" aria-hidden="true"><g transform="rotate(45 60 60)"><rect x="26" y="10" width="76" height="76" stroke="#ffffff" stroke-width="14"/><rect x="8" y="34" width="66" height="66" stroke="#ffffff" stroke-width="10" opacity="0.55"/></g></svg>',
 };
@@ -91,6 +93,8 @@ var classMembers = [];
 var classMembersLoading = false;
 var classMembersLoaded = false;
 var classMembersError = "";
+var expiredTasksModalOpen = false;
+var oldDoneExpanded = false;
 var notificationModalOpen = false;
 var notifications = [];
 var notificationsLoading = false;
@@ -493,6 +497,13 @@ function currentMonthYear() {
   return MONTH_LONG[now.getMonth()] + " " + now.getFullYear();
 }
 
+function formatLocalDate(d) {
+  var y = d.getFullYear();
+  var m = String(d.getMonth() + 1).padStart(2, "0");
+  var day = String(d.getDate()).padStart(2, "0");
+  return y + "-" + m + "-" + day;
+}
+
 function weekDates() {
   var now = new Date();
   now.setHours(0, 0, 0, 0);
@@ -507,6 +518,7 @@ function weekDates() {
       key: name,
       short: name.slice(0, 3),
       num: d.getDate(),
+      dateStr: formatLocalDate(d),
       isToday: d.getTime() === now.getTime(),
     };
   });
@@ -895,10 +907,122 @@ function goScheduleDay(day) {
   location.hash = "#jadwal";
 }
 
-function toggleReminder() {
-  state.reminder = !state.reminder;
+var CALENDAR_INCLUDE_KEY = "rmc_calendar_include_details";
+
+function getCalendarIncludeDetails() {
+  try {
+    var raw = localStorage.getItem(CALENDAR_INCLUDE_KEY);
+    if (raw === null) return true;
+    return raw === "true";
+  } catch (e) {
+    return true;
+  }
+}
+
+function toggleCalendarIncludeDetails() {
+  var next = !getCalendarIncludeDetails();
+  try {
+    localStorage.setItem(CALENDAR_INCLUDE_KEY, next ? "true" : "false");
+  } catch (e) {}
+  state.reminder = next;
   save();
   render();
+}
+
+function toggleReminder() {
+  toggleCalendarIncludeDetails();
+}
+
+function parseLocalDateTime(dateStr, timeStr) {
+  var dateParts = String(dateStr || "").split("-");
+  var y = Number(dateParts[0]);
+  var m = Number(dateParts[1]);
+  var day = Number(dateParts[2]);
+  if (!y || !m || !day) {
+    var fallback = new Date();
+    y = fallback.getFullYear();
+    m = fallback.getMonth() + 1;
+    day = fallback.getDate();
+  }
+  var timeParts = String(timeStr || "09:00").replace(".", ":").split(":");
+  var hh = Number(timeParts[0]);
+  var mm = Number(timeParts[1]);
+  if (isNaN(hh) || hh < 0 || hh > 23) hh = 9;
+  if (isNaN(mm) || mm < 0 || mm > 59) mm = 0;
+  return new Date(y, m - 1, day, hh, mm, 0, 0);
+}
+
+function formatGCalDateTime(d) {
+  return (
+    d.getFullYear() +
+    String(d.getMonth() + 1).padStart(2, "0") +
+    String(d.getDate()).padStart(2, "0") +
+    "T" +
+    String(d.getHours()).padStart(2, "0") +
+    String(d.getMinutes()).padStart(2, "0") +
+    "00"
+  );
+}
+
+function sanitizeHttpUrl(raw) {
+  var val = String(raw || "").trim();
+  return /^https?:\/\//i.test(val) ? val : "";
+}
+
+function buildGoogleCalendarUrl(opts) {
+  var params = new URLSearchParams();
+  params.set("action", "TEMPLATE");
+  params.set("text", String(opts.title || "RemindMe Campus"));
+  params.set("dates", formatGCalDateTime(opts.start) + "/" + formatGCalDateTime(opts.end));
+  if (opts.includeDetails) {
+    if (opts.details) params.set("details", opts.details);
+    if (opts.location) params.set("location", opts.location);
+  }
+  return "https://calendar.google.com/calendar/render?" + params.toString();
+}
+
+function buildTaskCalendarUrl(task) {
+  var start = parseLocalDateTime(task.date, task.time);
+  var end = new Date(start.getTime() + 30 * 60000);
+  var includeDetails = getCalendarIncludeDetails();
+  var lines = [];
+  if (includeDetails) {
+    if (task.matkul) lines.push("Mata kuliah: " + task.matkul);
+    if (task.dosen) lines.push("Dosen: " + task.dosen);
+    var safeLink = sanitizeHttpUrl(task.link);
+    if (safeLink) lines.push("Link pengumpulan: " + safeLink);
+  }
+  return buildGoogleCalendarUrl({
+    title: "[Tugas] " + (task.subject || "Tugas"),
+    start: start,
+    end: end,
+    includeDetails: includeDetails,
+    details: lines.join("\n"),
+    location: "",
+  });
+}
+
+function buildScheduleCalendarUrl(item, dateStr) {
+  var start = parseLocalDateTime(dateStr, item.start);
+  var end = parseLocalDateTime(dateStr, item.end);
+  if (end.getTime() <= start.getTime()) {
+    end = new Date(start.getTime() + 60 * 60000);
+  }
+  var includeDetails = getCalendarIncludeDetails();
+  var lines = [];
+  if (includeDetails) {
+    if (item.subject) lines.push("Mata kuliah: " + item.subject);
+    if (item.dosen) lines.push("Dosen: " + item.dosen);
+    if (item.room) lines.push("Ruang / keterangan: " + item.room);
+  }
+  return buildGoogleCalendarUrl({
+    title: item.subject || "Sesi Kuliah",
+    start: start,
+    end: end,
+    includeDetails: includeDetails,
+    details: lines.join("\n"),
+    location: includeDetails ? String(item.room || "").trim() : "",
+  });
 }
 
 function daysLeft(dateStr) {
@@ -1623,10 +1747,118 @@ function renderNav(active) {
     .join("");
 }
 
+function isExpiredTask(t) {
+  return Boolean(t) && !t.done && daysLeft(t.date) < -7;
+}
+
+function isOldDoneTask(t) {
+  return Boolean(t) && Boolean(t.done) && daysLeft(t.date) < -30;
+}
+
+function formatShortDate(dateStr) {
+  var parts = String(dateStr || "").split("-");
+  var y = Number(parts[0]);
+  var m = Number(parts[1]);
+  var d = Number(parts[2]);
+  if (!y || !m || !d || m < 1 || m > 12) return String(dateStr || "");
+  return d + " " + MONTH_SHORT[m - 1];
+}
+
+function openExpiredTasks() {
+  expiredTasksModalOpen = true;
+  render();
+}
+
+function closeExpiredTasks() {
+  expiredTasksModalOpen = false;
+  render();
+}
+
+function toggleOldDoneHistory() {
+  oldDoneExpanded = !oldDoneExpanded;
+  render();
+}
+
+function editExpiredTask(id) {
+  expiredTasksModalOpen = false;
+  editTask(id);
+}
+
+function renderExpiredTasksModal() {
+  if (!expiredTasksModalOpen) return "";
+  var expired = state.tasks
+    .filter(isExpiredTask)
+    .sort(function (a, b) {
+      return daysLeft(b.date) - daysLeft(a.date);
+    });
+  var body = expired.length
+    ? '<div class="notifications-list">' +
+      expired
+        .map(function (t) {
+          var safeLink = sanitizeHttpUrl(t.link);
+          var labelMatkul = t.matkul || "";
+          return (
+            '<div class="expired-task-row">' +
+            '<div class="flex-1">' +
+            (labelMatkul
+              ? '<div class="expired-task-matkul">' +
+                escapeHtml(labelMatkul) +
+                "</div>"
+              : "") +
+            '<div class="expired-task-title">' +
+            escapeHtml(t.subject) +
+            "</div>" +
+            '<div class="expired-task-meta">' +
+            escapeHtml(t.dosen || "Tanpa dosen") +
+            " &middot; " +
+            escapeHtml(formatShortDate(t.date)) +
+            " (" +
+            Math.abs(daysLeft(t.date)) +
+            " hari lalu)" +
+            "</div></div>" +
+            (state.profile.role === "korti" || safeLink
+              ? '<span class="expired-task-actions">' +
+                (state.profile.role === "korti"
+                  ? '<button type="button" class="btn-soft fx-btn" onclick="editExpiredTask(' +
+                    t.id +
+                    ')">Edit</button>'
+                  : "") +
+                (safeLink
+                  ? '<a class="link fx-btn expired-task-link" href="' +
+                    escapeHtml(safeLink) +
+                    '" target="_blank" rel="noopener noreferrer">Link ' +
+                    ICON.external +
+                    "</a>"
+                  : "") +
+                "</span>"
+              : "") +
+            "</div>"
+          );
+        })
+        .join("") +
+      "</div>"
+    : '<div class="empty-state">Tidak ada tugas yang lewat lebih dari 7 hari.</div>';
+
+  return (
+    '<div class="class-members-backdrop expired-backdrop" role="presentation" onclick="if(event.target===this)closeExpiredTasks()">' +
+    '<section class="class-members-modal notifications-modal expired-modal" role="dialog" aria-modal="true" aria-labelledby="expiredTasksTitle">' +
+    '<div class="class-members-modal-head"><div><h2 id="expiredTasksTitle">Lewat &gt;7 hari</h2>' +
+    "<p>" +
+    expired.length +
+    " tugas melewati tenggat lebih dari 7 hari</p></div>" +
+    '<button type="button" class="modal-close" aria-label="Tutup" onclick="closeExpiredTasks()">&times;</button></div>' +
+    body +
+    '<div class="class-members-modal-actions"><button type="button" class="btn-soft fx-btn" onclick="closeExpiredTasks()">Tutup</button></div>' +
+    "</section></div>"
+  );
+}
+
 function renderBeranda() {
   var toastMsg = state.toast;
   state.toast = "";
-  var allTasks = state.tasks.slice();
+  var allTasks = state.tasks.filter(function (t) {
+    return !isExpiredTask(t);
+  });
   var pending = allTasks
     .filter(function (t) {
       return !t.done;
@@ -1805,9 +2037,13 @@ function renderBeranda() {
 }
 
 function renderTugas() {
-  var tasks = state.tasks.slice().sort(function (a, b) {
-    return daysLeft(a.date) - daysLeft(b.date);
-  });
+  var tasks = state.tasks
+    .filter(function (t) {
+      return !isExpiredTask(t);
+    })
+    .sort(function (a, b) {
+      return daysLeft(a.date) - daysLeft(b.date);
+    });
   var doneCount = tasks.filter(function (t) {
     return t.done;
   }).length;
@@ -1817,6 +2053,16 @@ function renderTugas() {
     if (state.filter === "selesai") return t.done;
     return true;
   });
+  var oldDone = [];
+  if (state.filter === "selesai") {
+    var sortedDone = filtered.slice().sort(function (a, b) {
+      return daysLeft(b.date) - daysLeft(a.date);
+    });
+    filtered = sortedDone.filter(function (t) {
+      return !isOldDoneTask(t);
+    });
+    oldDone = sortedDone.filter(isOldDoneTask);
+  }
   var toastMsg = state.toast;
   state.toast = "";
 
@@ -1882,7 +2128,7 @@ function renderTugas() {
     "</div>";
 
   html += '<div class="stack">';
-  if (filtered.length === 0) {
+  if (filtered.length === 0 && oldDone.length === 0) {
     html +=
       '<div class="empty-state"><strong>Belum ada tugas</strong>Tidak ada tugas di kategori ini.</div>';
   }
@@ -1916,11 +2162,22 @@ function renderTugas() {
       ' tone-pill">' +
       escapeHtml(labelMatkul) +
       "</span>" +
-      '<span class="due-text' +
-      (urgent ? " is-soon" : "") +
-      '">' +
-      (t.done ? "Selesai" : deadlineLabel(t)) +
-      "</span></div>" +
+      (t.done
+        ? '<span class="due-text">Selesai</span>'
+        : '<span class="task-due-wrap">' +
+          '<span class="due-text' +
+          (urgent ? " is-soon" : "") +
+          '">' +
+          deadlineLabel(t) +
+          "</span>" +
+          '<a class="cal-icon-btn fx-btn" href="' +
+          escapeHtml(buildTaskCalendarUrl(t)) +
+          '" target="_blank" rel="noopener noreferrer" aria-label="Tambah ke Google Calendar: ' +
+          escapeHtml(t.subject) +
+          '" title="Tambah ke Google Calendar">' +
+          ICON.calendarAdd +
+          "</a></span>") +
+      "</div>" +
       '<div class="item-title' +
       (t.done ? " is-done" : "") +
       '">' +
@@ -1938,10 +2195,49 @@ function renderTugas() {
         : "") +
       '<a class="link fx-btn" href="' +
       encodeURI(t.link) +
-      '" target="_blank" rel="noopener">LMS ' +
+      '" target="_blank" rel="noopener">Link ' +
       ICON.external +
       "</a></span></div></div></div>";
   });
+  if (state.filter === "selesai" && oldDone.length > 0) {
+    html +=
+      '<div class="archive-accordion">' +
+      '<button type="button" class="archive-accordion-toggle fx-btn" aria-expanded="' +
+      oldDoneExpanded +
+      '" onclick="toggleOldDoneHistory()">' +
+      '<span class="archive-arrow' +
+      (oldDoneExpanded ? " is-open" : "") +
+      '" aria-hidden="true">&#9656;</span>' +
+      "<span>Riwayat selesai lama (" +
+      oldDone.length +
+      ")</span></button>";
+    if (oldDoneExpanded) {
+      html += '<div class="archive-done-list">';
+      oldDone.forEach(function (t) {
+        var safeLink = sanitizeHttpUrl(t.link);
+        html +=
+          '<div class="archive-done-row">' +
+          '<span class="archive-done-title">' +
+          escapeHtml(t.subject) +
+          "</span>" +
+          '<span class="archive-done-date">' +
+          escapeHtml(formatShortDate(t.date)) +
+          "</span>" +
+          (safeLink
+            ? '<a class="archive-done-link fx-btn" href="' +
+              escapeHtml(safeLink) +
+              '" target="_blank" rel="noopener noreferrer" aria-label="Buka link: ' +
+              escapeHtml(t.subject) +
+              '" title="Buka link">' +
+              ICON.external +
+              "</a>"
+            : "") +
+          "</div>";
+      });
+      html += "</div>";
+    }
+    html += "</div>";
+  }
   html += "</div>";
   return html;
 }
@@ -2022,6 +2318,11 @@ function renderJadwal() {
     (items.length ? items.length + " sesi kuliah" : "Hari bebas") +
     "</span></div>";
 
+  var selectedDateObj = week.find(function (d) {
+    return d.key === state.selectedDay;
+  });
+  var selectedDateStr = selectedDateObj ? selectedDateObj.dateStr : todayPlus(0);
+
   if (items.length) {
     html += '<div class="stack">';
     items.forEach(function (c, idx) {
@@ -2046,12 +2347,20 @@ function renderJadwal() {
         '<div class="schedule-block-title">' +
         escapeHtml(c.subject) +
         "</div>" +
+        '<span class="schedule-head-actions">' +
+        '<a class="schedule-cal-btn fx-btn" href="' +
+        escapeHtml(buildScheduleCalendarUrl(c, selectedDateStr)) +
+        '" target="_blank" rel="noopener noreferrer" aria-label="Tambah ke Google Calendar: ' +
+        escapeHtml(c.subject) +
+        '" title="Tambah ke Google Calendar">' +
+        ICON.calendarAdd +
+        "</a>" +
         (state.profile.role === "korti"
           ? '<button type="button" class="btn-block-edit fx-btn" onclick="editSchedule(' +
             c.id +
             ')">Edit</button>'
           : "") +
-        "</div>" +
+        "</span></div>" +
         '<div class="schedule-block-meta">' +
         '<span class="room-chip">' +
         escapeHtml(c.room || "Ruang TBD") +
@@ -2122,6 +2431,7 @@ function renderPendingMembersSection() {
 function renderKelas() {
   var toastMsg = state.toast;
   state.toast = "";
+  var expiredCount = state.tasks.filter(isExpiredTask).length;
   var html =
     '<div class="page-head">' +
     '<div><h1>Kelas</h1>' +
@@ -2132,7 +2442,14 @@ function renderKelas() {
       ? "anggota kelas"
       : state.memberCount + " anggota tersinkron") +
     "</p>" +
+    '<div class="class-head-actions">' +
     '<button type="button" class="class-members-link fx-btn" onclick="openClassMembers()">Lihat anggota kelas</button>' +
+    (expiredCount > 0
+      ? '<button type="button" class="expired-badge fx-btn" onclick="openExpiredTasks()">Kedaluwarsa &middot; ' +
+        expiredCount +
+        "</button>"
+      : "") +
+    "</div>" +
     "</div>" +
     '<button type="button" class="settings-shortcut fx-btn" aria-label="Buka Profil dan Pengaturan" title="Profil dan Pengaturan" onclick="location.hash=\'#pengaturan\'">' +
     ICON.profile +
@@ -2191,6 +2508,7 @@ function renderKelas() {
     }
   }
 
+  var calIncludeDetails = getCalendarIncludeDetails();
   html +=
     '<div class="card settings-card stagger-item" style="--stagger-index:' +
     Math.min(state.subjects.length, 6) +
@@ -2198,14 +2516,14 @@ function renderKelas() {
     '<div class="settings-row">' +
     '<div class="row" style="justify-content:flex-start;flex:1;min-width:0">' +
     '<span class="settings-icon">' +
-    ICON.bell +
+    ICON.jadwal +
     "</span>" +
     '<div class="flex-1">' +
-    '<div class="item-title">Pengingat H-1</div>' +
-    '<div class="item-meta">Notifikasi sehari sebelum tenggat</div></div></div>' +
+    '<div class="item-title">Auto-include Link di Kalender</div>' +
+    '<div class="item-meta">Sertakan link, ruang, dosen &amp; matkul saat membuka Google Calendar (bukan push OS)</div></div></div>' +
     '<button type="button" class="toggle" role="switch" aria-checked="' +
-    state.reminder +
-    '" aria-label="Pengingat deadline" onclick="toggleReminder()">' +
+    calIncludeDetails +
+    '" aria-label="Auto-include link di kalender" onclick="toggleCalendarIncludeDetails()">' +
     '<span class="knob"></span></button></div>' +
     '<div class="settings-foot">' +
     "<span>Status sinkronisasi kelas</span>" +
@@ -2307,7 +2625,7 @@ function renderTambah() {
     '<div class="group"><label for="jam">Jam kumpul</label><input id="jam" name="jam" class="field" type="time" required value="' +
     (editing ? editing.time : "") +
     '"></div></div>' +
-    '<div class="group"><label for="link">Link pengumpulan (LMS)</label><input id="link" name="link" class="field" type="url" placeholder="https://lms.kampus.ac.id" value="' +
+    '<div class="group"><label for="link">Link pengumpulan (LMS / Drive / Form)</label><input id="link" name="link" class="field" type="url" placeholder="https://lms.kampus.ac.id" value="' +
     (editing ? escapeHtml(editing.link) : "") +
     '"></div>' +
     '<button type="submit" class="btn-primary btn-morph fx-btn">' +
@@ -2564,6 +2882,11 @@ function playFlip(container, firstRects) {
   });
 }
 
+function syncModalScrollLock(locked) {
+  document.documentElement.classList.toggle("modal-open", Boolean(locked));
+  document.body.classList.toggle("modal-open", Boolean(locked));
+}
+
 function render() {
   var decorLayer = document.getElementById("decorLayer");
   var navWrap = document.getElementById("navWrap");
@@ -2573,6 +2896,7 @@ function render() {
 
   if (isInitialLoading) {
     var skelHash = (location.hash || "#beranda").replace("#", "");
+    syncModalScrollLock(false);
     decorLayer.classList.remove("is-onboarding");
     content.classList.remove("is-onboarding");
     navWrap.style.display = "block";
@@ -2588,6 +2912,7 @@ function render() {
     RMCDB.isConfigured() &&
     (authRequired === true || !supabaseSessionActive)
   ) {
+    syncModalScrollLock(false);
     decorLayer.classList.add("is-onboarding");
     content.classList.add("is-onboarding");
     navWrap.style.display = "none";
@@ -2604,6 +2929,7 @@ function render() {
     state.profile &&
     membershipStatus !== "approved"
   ) {
+    syncModalScrollLock(false);
     decorLayer.classList.add("is-onboarding");
     content.classList.add("is-onboarding");
     navWrap.style.display = "none";
@@ -2615,6 +2941,7 @@ function render() {
   }
 
   if (!state.profile) {
+    syncModalScrollLock(false);
     decorLayer.classList.add("is-onboarding");
     content.classList.add("is-onboarding");
     navWrap.style.display = "none";
@@ -2648,11 +2975,15 @@ function render() {
       : "") +
     VIEWS[hash]() +
     "</div>" +
-    (hash === "kelas" ? renderClassMembersModal() : "") +
+    (hash === "kelas" ? renderClassMembersModal() + renderExpiredTasksModal() : "") +
     renderNotificationModal();
   if (useFlip && firstRects) {
     playFlip(content, firstRects);
   }
+  syncModalScrollLock(
+    notificationModalOpen ||
+      (hash === "kelas" && (classMembersModalOpen || expiredTasksModalOpen))
+  );
   bottomnav.innerHTML = renderNav(hash);
   if (hash !== "kelas") state.toast = "";
   applyTheme(currentTheme);
