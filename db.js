@@ -551,6 +551,9 @@
     getConfigError: function () { return configError; },
     authorizeWrite: authorizeWrite,
     getSession: getSession,
+    onAuthStateChange: function (callback) {
+      return requireClient().auth.onAuthStateChange(callback);
+    },
     sync: sync,
     listPendingMembers: listPendingMembers,
     listApprovedMembers: listApprovedMembers,
