@@ -2483,7 +2483,7 @@ function renderBeranda() {
     "</div></div>";
 
   if (hero) {
-    var canOpenHeroDetail = state.profile.role !== "korti";
+    var canOpenHeroDetail = Boolean(state.profile);
     var heroKey = "task-" + String(hero.id);
     var isHeroDetailOrigin =
       activeCardDetail &&
