@@ -429,6 +429,7 @@ h1 {
   align-self: flex-end;
   border-radius: 12px;
   background: var(--surface-elevated);
+  overflow: visible;
 }
 
 /* Smooth universal ripple & press micro-interaction */
@@ -1698,6 +1699,27 @@ select.field {
   padding-right: 36px;
 }
 
+.remember-me-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+  margin-top: -2px;
+}
+
+.remember-me-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .helper-center {
   text-align: center;
   font-size: 12px;
@@ -2357,6 +2379,12 @@ select.field {
 
 .notification-bell {
   position: relative;
+  overflow: visible;
+  z-index: 1;
+}
+
+.notification-bell .ripple-wave {
+  display: none;
 }
 
 .notification-bell > svg {
@@ -2366,8 +2394,10 @@ select.field {
 
 .notification-badge {
   position: absolute;
-  top: -5px;
-  right: -5px;
+  top: -6px;
+  right: -6px;
+  z-index: 2;
+  pointer-events: none;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;

@@ -72,6 +72,11 @@ var authRequired = false;
 var authMode = "login";
 var authPendingEmail = "";
 var authVerifyType = "recovery";
+var isRecoveryMode = false;
+var rememberMe = false;
+var authStateListenerBound = false;
+var REMEMBER_ME_KEY = "rmc_remember_me";
+var REMEMBER_EMAIL_KEY = "rmc_remember_email";
 var supabaseSessionActive = false;
 var authError = "";
 var authNotice = "";
@@ -115,6 +120,7 @@ async function refreshRemoteState(options) {
   options = options || {};
   if (
     remoteSyncInFlight ||
+    isRecoveryMode ||
     !window.RMCDB ||
     !RMCDB.isConfigured() ||
     authRequired ||
@@ -588,6 +594,48 @@ function submitOnboarding(ev) {
   render();
 }
 
+function detectRecoveryUrl() {
+  try {
+    var searchParams = new URLSearchParams(window.location.search || "");
+    if (searchParams.get("type") === "recovery") return true;
+    var hash = String(window.location.hash || "");
+    if (hash.indexOf("type=recovery") >= 0) return true;
+  } catch (e) {}
+  return false;
+}
+
+function loadRememberPreference() {
+  try {
+    rememberMe = localStorage.getItem(REMEMBER_ME_KEY) === "true";
+    var savedEmail = localStorage.getItem(REMEMBER_EMAIL_KEY) || "";
+    if (rememberMe && savedEmail) {
+      authPendingEmail = savedEmail;
+    }
+  } catch (e) {
+    rememberMe = false;
+  }
+}
+
+function saveRememberPreference(enabled, email) {
+  rememberMe = Boolean(enabled);
+  try {
+    if (rememberMe) {
+      localStorage.setItem(REMEMBER_ME_KEY, "true");
+      if (email) localStorage.setItem(REMEMBER_EMAIL_KEY, String(email).trim());
+    } else {
+      localStorage.removeItem(REMEMBER_ME_KEY);
+      localStorage.removeItem(REMEMBER_EMAIL_KEY);
+    }
+  } catch (e) {}
+}
+
+function toggleRememberMe(checked) {
+  var emailInput = document.getElementById("authEmail");
+  var emailVal = emailInput ? emailInput.value.trim() : authPendingEmail;
+  authPendingEmail = emailVal;
+  saveRememberPreference(checked, emailVal);
+}
+
 async function submitSupabaseLogin(ev) {
   ev.preventDefault();
   if (blockUnconfiguredAuthSubmit()) return;
@@ -595,6 +643,8 @@ async function submitSupabaseLogin(ev) {
   var button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   authPendingEmail = form.authEmail.value.trim();
+  var rememberChecked = Boolean(form.authRemember && form.authRemember.checked);
+  saveRememberPreference(rememberChecked, authPendingEmail);
   authError = "";
   authNotice = "";
   try {
@@ -602,6 +652,7 @@ async function submitSupabaseLogin(ev) {
     supabaseSessionActive = true;
     var remote = await RMCDB.sync();
     applyRemoteState(remote);
+    isRecoveryMode = false;
     authRequired = false;
     authMode = "login";
     if (!location.hash) location.hash = "#beranda";
@@ -620,6 +671,7 @@ function setAuthMode(mode) {
   if (["login", "register", "verify", "forgot", "reset"].indexOf(mode) < 0) {
     return;
   }
+  if (mode !== "reset") isRecoveryMode = false;
   authMode = mode;
   authError = "";
   authNotice = "";
@@ -704,21 +756,35 @@ async function submitSupabaseReset(ev) {
   ev.preventDefault();
   if (blockUnconfiguredAuthSubmit()) return;
   var form = ev.target;
+  var newPassword = form.authPassword.value;
+  var confirmPassword = form.authPasswordConfirm ? form.authPasswordConfirm.value : newPassword;
+  if (newPassword !== confirmPassword) {
+    authError = "Konfirmasi password tidak cocok.";
+    authNotice = "";
+    render();
+    return;
+  }
   var button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   authError = "";
   authNotice = "";
   try {
-    await RMCDB.updatePassword(form.authPassword.value);
+    await RMCDB.updatePassword(newPassword);
+    isRecoveryMode = false;
+    try {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    } catch (e) {}
     authMode = "login";
     authRequired = true;
     state.profile = null;
-    authNotice = "Kata sandi diperbarui. Silakan masuk dengan kata sandi baru.";
+    authNotice = "Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.";
     try {
       await RMCDB.signOut();
       supabaseSessionActive = false;
     } catch (error) {
-      supabaseSessionActive = true;
+      supabaseSessionActive = false;
     }
   } catch (error) {
     authError = "Kata sandi belum dapat diperbarui. Ulangi proses lupa sandi.";
@@ -1657,13 +1723,19 @@ function renderAuthView() {
     form =
       '<form class="form-stack" onsubmit="submitSupabaseReset(event)">' +
       '<div class="group"><label for="authPassword">Password baru</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
-      '<button type="submit" class="btn-primary fx-btn">Simpan Kata Sandi</button></form>';
+      '<div class="group"><label for="authPasswordConfirm">Konfirmasi password baru</label><input id="authPasswordConfirm" name="authPasswordConfirm" class="field" type="password" autocomplete="new-password" minlength="6" required></div>' +
+      '<button type="submit" class="btn-primary fx-btn">Simpan Password Baru</button></form>';
   } else {
     form =
       '<form class="form-stack" onsubmit="submitSupabaseLogin(event)">' +
       emailField +
       '<div class="group"><label for="authPassword">Password</label><input id="authPassword" name="authPassword" class="field" type="password" autocomplete="current-password" required></div>' +
       '<button type="submit" class="btn-primary fx-btn">Masuk</button>' +
+      '<label class="remember-me-row" for="authRemember">' +
+      '<input id="authRemember" name="authRemember" type="checkbox"' +
+      (rememberMe ? " checked" : "") +
+      ' onchange="toggleRememberMe(this.checked)">' +
+      '<span>Ingatkan saya</span></label>' +
       '<button type="button" class="btn-text fx-btn" onclick="setAuthMode(\'forgot\')">Lupa kata sandi?</button></form>';
   }
 
@@ -1681,9 +1753,11 @@ function renderAuthView() {
       ? "Buat akun"
       : authMode === "verify"
         ? "Verifikasi email"
-        : authMode === "forgot" || authMode === "reset"
-          ? "Pemulihan kata sandi"
-          : "Masuk ke RemindMe Campus") +
+        : authMode === "reset"
+          ? "Buat Password Baru"
+          : authMode === "forgot"
+            ? "Pemulihan kata sandi"
+            : "Masuk ke RemindMe Campus") +
     "</h1>" +
     "<p>Gunakan email untuk mengakses kelas RemindMe Campus.</p>" +
     "</div>" +
@@ -2910,7 +2984,7 @@ function render() {
   if (
     window.RMCDB &&
     RMCDB.isConfigured() &&
-    (authRequired === true || !supabaseSessionActive)
+    (isRecoveryMode || authRequired === true || !supabaseSessionActive)
   ) {
     syncModalScrollLock(false);
     decorLayer.classList.add("is-onboarding");
@@ -3047,35 +3121,65 @@ window.addEventListener("DOMContentLoaded", function () {
   initializeData();
 });
 
+function bindAuthStateListener() {
+  if (authStateListenerBound || !window.RMCDB || typeof RMCDB.onAuthStateChange !== "function") {
+    return;
+  }
+  authStateListenerBound = true;
+  try {
+    RMCDB.onAuthStateChange(function (event, session) {
+      if (event === "PASSWORD_RECOVERY") {
+        isRecoveryMode = true;
+        supabaseSessionActive = Boolean(session);
+        authRequired = true;
+        authMode = "reset";
+        authError = "";
+        authNotice = "Silakan buat password baru untuk akun Anda.";
+        state.profile = null;
+        render();
+      }
+    });
+  } catch (e) {
+    console.warn("Gagal memasang listener auth state.", e);
+  }
+}
+
 async function initializeData() {
+  loadRememberPreference();
   try {
     var savedTheme = localStorage.getItem("rmc_theme");
     currentTheme = ["dark", "light", "auto"].indexOf(savedTheme) >= 0 ? savedTheme : "dark";
     applyTheme(currentTheme);
   } catch (error) { currentTheme = "dark"; }
   if (window.RMCDB && RMCDB.isConfigured()) {
+    if (detectRecoveryUrl()) {
+      isRecoveryMode = true;
+      authMode = "reset";
+      authNotice = "Silakan buat password baru untuk akun Anda.";
+    }
+    bindAuthStateListener();
     authRequired = true;
+    state.profile = null;
     isInitialLoading = true;
     render();
     try {
       var session = await RMCDB.getSession();
       supabaseSessionActive = Boolean(session);
-      if (session) {
-        applyRemoteState(await RMCDB.sync());
-        authRequired = false;
+      if (isRecoveryMode) {
+        authMode = "reset";
       } else {
-        state.profile = null;
         authError = "";
       }
     } catch (error) {
-      authRequired = true;
-      state.profile = null;
-      authError = "Sesi tidak valid atau data kelas belum dapat dimuat. Silakan masuk kembali.";
+      supabaseSessionActive = false;
+      authError = "";
     } finally {
       isInitialLoading = false;
     }
+  } else {
+    state.profile = null;
   }
-  if (!location.hash) location.hash = "#beranda";
+  if (!isRecoveryMode && !location.hash) location.hash = "#beranda";
   render();
 }
 
