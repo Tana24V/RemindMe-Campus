@@ -1497,7 +1497,7 @@ function renderOnboarding() {
     '<div class="onboarding view-enter">' +
     '<div class="ob-hero">' +
     '<div class="ob-logo">' +
-    ICON.cap +
+    '<img src="assets/icons/Desain%20tanpa%20judul.png?v=10" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
     "</div>" +
     '<span class="ob-chip">' +
     getClassSyncLabel() +
@@ -1671,7 +1671,7 @@ function renderAuthView() {
     '<div class="onboarding view-enter">' +
     '<div class="ob-hero">' +
     '<div class="ob-logo">' +
-    ICON.cap +
+    '<img src="assets/icons/Desain%20tanpa%20judul.png?v=10" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
     "</div>" +
     '<span class="ob-chip">' +
     getClassSyncLabel() +
