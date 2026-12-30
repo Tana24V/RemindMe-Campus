@@ -495,8 +495,11 @@ function renderCardDetailModal() {
         ? '<a href="' + escapeHtml(roomLink) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(room) + " " + ICON.external + "</a>"
         : escapeHtml(room || "Belum ditentukan")) +
       "</dd></div>" +
-      '<div class="detail-field-wide"><dt>Catatan</dt><dd>' +
-      escapeHtml(notes || "Belum ada catatan tambahan.") + "</dd></div></dl>";
+      (notes
+        ? '<div class="detail-field-wide"><dt>Catatan</dt><dd>' +
+          escapeHtml(notes) + "</dd></div>"
+        : "") +
+      "</dl>";
   }
 
   return (
@@ -1717,7 +1720,8 @@ async function saveTask(ev) {
     judul = f.judul.value.trim();
   var date = f.tgl.value,
     time = f.jam.value,
-    link = f.link.value.trim();
+    link = f.link.value.trim(),
+    description = f.deskripsi ? f.deskripsi.value.trim() : "";
   if (!judul || !date || !time) return;
   mutationInFlight = true;
   setMorphButtonState(f, "saving");
@@ -1736,6 +1740,7 @@ async function saveTask(ev) {
       date: date,
       time: time,
       link: link || "https://lms.kampus.ac.id",
+      description: description || null,
       done: oldTask ? oldTask.done : false,
       matkul: subject,
     };
@@ -1814,7 +1819,8 @@ async function saveSchedule(ev) {
     end = f.selesai.value;
   var subject = f.mk.value.trim(),
     dosen = f.dosen.value.trim(),
-    room = f.ruang.value.trim();
+    room = f.ruang.value.trim(),
+    notes = f.catatan ? f.catatan.value.trim() : "";
   if (!subject || !start || !end) return;
   mutationInFlight = true;
   setMorphButtonState(f, "saving");
@@ -1827,6 +1833,7 @@ async function saveSchedule(ev) {
       subject: subject,
       dosen: dosen,
       room: room,
+      notes: notes || null,
     };
     var savedSchedule;
     var editingSchedule = Boolean(state.editingScheduleId);
@@ -3253,6 +3260,9 @@ function renderTambah() {
     '<div class="group"><label for="link">Link pengumpulan (LMS / Drive / Form)</label><input id="link" name="link" class="field" type="url" placeholder="https://lms.kampus.ac.id" value="' +
     (editing ? escapeHtml(editing.link) : "") +
     '"></div>' +
+    '<div class="group"><label for="deskripsi">Deskripsi (opsional)</label><textarea id="deskripsi" name="deskripsi" class="field" rows="3" placeholder="Tambahkan instruksi, format file, atau catatan tugas...">' +
+    (editing ? escapeHtml(editing.description || "") : "") +
+    "</textarea></div>" +
     '<button type="submit" class="btn-primary btn-morph fx-btn">' +
     (editing ? "Simpan Perubahan" : "Simpan &amp; Sinkronkan ke Kelas") +
     "</button>" +
@@ -3319,6 +3329,9 @@ function renderJadwalForm() {
     '<div class="group"><label for="ruang">Ruang / keterangan</label><input id="ruang" name="ruang" class="field" type="text" placeholder="Contoh: R305/GS atau Google Meet" value="' +
     (editing ? escapeHtml(editing.room) : "") +
     '"></div>' +
+    '<div class="group"><label for="catatan">Catatan (opsional)</label><textarea id="catatan" name="catatan" class="field" rows="3" placeholder="Tambahkan catatan kelas, link materi, atau pengingat...">' +
+    (editing ? escapeHtml(editing.notes || "") : "") +
+    "</textarea></div>" +
     '<button type="submit" class="btn-primary btn-morph fx-btn">' +
     (editing ? "Simpan Perubahan" : "Simpan &amp; Sinkronkan ke Kelas") +
     "</button>" +
