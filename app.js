@@ -499,7 +499,7 @@ function renderCardDetailModal() {
       escapeHtml(description || "Deskripsi belum tersedia.") + "</dd></div></dl>" +
       (taskLink
         ? '<a class="detail-external-link" href="' + escapeHtml(taskLink) +
-          '" target="_blank" rel="noopener noreferrer">Link pengumpulan ' + ICON.external + "</a>"
+          '" target="_blank" rel="noopener noreferrer">Link ' + ICON.external + "</a>"
         : '<p class="detail-empty">Link pengumpulan belum tersedia.</p>');
   } else {
     var room = String(item.room || "").trim();
@@ -684,9 +684,28 @@ function closeClassMembers() {
   render();
 }
 
+function renderClassMembersSkeleton() {
+  var row =
+    '<div class="class-member-skeleton-row" aria-hidden="true">' +
+    '<span class="skeleton class-member-skeleton-avatar"></span>' +
+    '<div class="class-member-skeleton-copy">' +
+    '<span class="skeleton skeleton-line class-member-skeleton-name"></span>' +
+    '<span class="skeleton skeleton-line class-member-skeleton-meta"></span>' +
+    "</div></div>";
+  return (
+    '<div class="class-members-skeleton" role="status" aria-busy="true">' +
+    '<span class="sr-only">Memuat anggota kelas...</span>' +
+    row +
+    row +
+    row +
+    row +
+    "</div>"
+  );
+}
+
 function renderClassMembersModal() {
   if (!classMembersModalOpen) return "";
-  var body = '<div class="empty-state" role="status">Memuat anggota kelas...</div>';
+  var body = renderClassMembersSkeleton();
   if (!classMembersLoading && classMembersError) {
     body = '<div class="empty-state" role="alert">' + escapeHtml(classMembersError) + '</div>';
   } else if (!classMembersLoading && classMembersLoaded && !classMembers.length) {
@@ -702,7 +721,9 @@ function renderClassMembersModal() {
     ? classMembers.length + " anggota tersinkron"
     : "Daftar anggota kelas";
   return '<div class="class-members-backdrop" role="presentation" onclick="if(event.target===this)closeClassMembers()">' +
-    '<section class="class-members-modal" role="dialog" aria-modal="true" aria-labelledby="classMembersTitle">' +
+    '<section class="class-members-modal" role="dialog" aria-modal="true" aria-labelledby="classMembersTitle"' +
+    (classMembersLoading ? ' aria-busy="true"' : '') +
+    '>' +
     '<div class="class-members-modal-head"><div><h2 id="classMembersTitle">Anggota Kelas</h2>' +
     '<p>' + escapeHtml(count) + '</p></div><button type="button" class="modal-close" aria-label="Tutup" onclick="closeClassMembers()">&times;</button></div>' +
     body + '<div class="class-members-modal-actions"><button type="button" class="btn-soft fx-btn" onclick="closeClassMembers()">Tutup</button></div>' +
@@ -2241,7 +2262,7 @@ function renderAuthView() {
   return (
     '<div class="onboarding view-enter">' +
     '<div class="ob-hero">' +
-    '<div class="ob-logo">' +
+    '<div class="ob-logo auth-logo">' +
     '<img src="assets/icons/Desain%20tanpa%20judul.png?v=15" alt="Logo RemindMe Campus" width="64" height="64" decoding="async" />' +
     "</div>" +
     '<span class="ob-chip">' +
@@ -2540,6 +2561,7 @@ function renderBeranda() {
     "</div></div>";
 
   if (hero) {
+    var heroLink = sanitizeHttpUrl(hero.link);
     var canOpenHeroDetail = Boolean(state.profile);
     var heroKey = "task-" + String(hero.id);
     var isHeroDetailOrigin =
@@ -2575,18 +2597,22 @@ function renderBeranda() {
       "</h2>" +
       '<p class="hero-meta">' +
       escapeHtml(hero.dosen) +
-      " &middot; Kumpul via LMS</p></div>" +
+      (heroLink ? " &middot; Kumpul via link" : "") +
+      "</p></div>" +
       '<div class="hero-actions">' +
       '<button type="button" class="btn-hero-primary fx-btn" onclick="toggleTask(' +
       hero.id +
       ')">' +
       ICON.check +
       "<span>Tandai selesai</span></button>" +
-      '<a class="btn-hero-ghost fx-btn" href="' +
-      encodeURI(hero.link) +
-      '" target="_blank" rel="noopener">LMS ' +
-      ICON.external +
-      "</a></div></div>";
+      (heroLink
+        ? '<a class="btn-hero-ghost fx-btn" href="' +
+          escapeHtml(heroLink) +
+          '" target="_blank" rel="noopener noreferrer">Link ' +
+          ICON.external +
+          "</a>"
+        : "") +
+      "</div></div>";
   } else {
     html +=
       '<div class="card empty-state stagger-item" style="--stagger-index:0"><strong>Semua tugas selesai</strong>Waktunya istirahat sebentar.</div>';
@@ -2716,7 +2742,7 @@ function renderTugas() {
       ? '<span class="mode-pill">Mode Korti</span>'
       : "") +
     "</div>" +
-    '<p class="page-head-desc">Pengumpulan tetap lewat LMS kampus</p></div>' +
+    '<p class="page-head-desc">Link pengumpulan tersedia di tiap tugas</p></div>' +
     (state.profile.role === "korti"
       ? '<button type="button" class="btn-pill fx-btn" onclick="state.editingId=null;location.hash=\'#tambah\'">' +
         ICON.plus +
