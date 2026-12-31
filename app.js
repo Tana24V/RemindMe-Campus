@@ -278,10 +278,28 @@ function notificationDate(value) {
   return date.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }
 
+function renderNotificationSkeleton() {
+  var card =
+    '<div class="notification-skeleton-card" aria-hidden="true">' +
+    '<span class="skeleton notification-skeleton-dot"></span>' +
+    '<div class="notification-skeleton-copy">' +
+    '<span class="skeleton skeleton-line notification-skeleton-title"></span>' +
+    '<span class="skeleton skeleton-line notification-skeleton-body"></span>' +
+    '<span class="skeleton skeleton-line notification-skeleton-meta"></span>' +
+    "</div></div>";
+  return (
+    '<div class="notifications-skeleton" role="status" aria-busy="true" aria-label="Memuat notifikasi">' +
+    card +
+    card +
+    card +
+    "</div>"
+  );
+}
+
 function renderNotificationModal() {
   if (!notificationModalOpen) return "";
   var unreadCount = notifications.filter(function (item) { return item.unread; }).length;
-  var body = '<div class="empty-state" role="status">Memuat notifikasi...</div>';
+  var body = renderNotificationSkeleton();
   if (!notificationsLoading && notificationsError) {
     body = '<div class="empty-state" role="alert">' + escapeHtml(notificationsError) + '</div>';
   } else if (!notificationsLoading && notificationsLoaded && !notifications.length) {
@@ -300,7 +318,9 @@ function renderNotificationModal() {
       : '<div class="empty-state">Tidak ada notifikasi belum dibaca</div>';
   }
   return '<div class="class-members-backdrop notification-backdrop" role="presentation" onclick="if(event.target===this)closeNotifications()">' +
-    '<section class="class-members-modal notifications-modal" role="dialog" aria-modal="true" aria-labelledby="notificationsTitle" tabindex="-1">' +
+    '<section class="class-members-modal notifications-modal" role="dialog" aria-modal="true" aria-labelledby="notificationsTitle"' +
+    (notificationsLoading ? ' aria-busy="true"' : '') +
+    ' tabindex="-1">' +
     '<div class="class-members-modal-head"><div><h2 id="notificationsTitle">Notifikasi</h2><p>' + unreadCount + ' belum dibaca</p></div>' +
     '<button type="button" class="modal-close" aria-label="Tutup" onclick="closeNotifications()">&times;</button></div>' +
     '<div class="notifications-toolbar"><div class="notification-filters" role="tablist" aria-label="Filter notifikasi">' +
@@ -2269,36 +2289,66 @@ function renderBanner(msg) {
   );
 }
 
-function renderNav(active) {
+function resolveNavActive(active) {
   var navActive = active;
   if (active === "tambah") navActive = "tugas";
   if (active === "jadwalform") navActive = "jadwal";
   if (active === "subjectform") navActive = "kelas";
   if (active === "pengaturan") navActive = "kelas";
+  return navActive;
+}
 
-  var items = [
-    ["beranda", "Beranda", "home"],
-    ["tugas", "Tugas", "tugas"],
-    ["jadwal", "Jadwal", "jadwal"],
-    ["kelas", "Kelas", "kelas"],
-  ];
-  return items
-    .map(function (it) {
-      var isAct = it[0] === navActive;
-      return (
-        '<a href="#' +
-        it[0] +
-        '" class="nav-item fx-btn' +
-        (isAct ? " active" : "") +
-        '"' +
-        (isAct ? ' aria-current="page"' : ' aria-label="' + it[1] + '"') +
-        ">" +
-        ICON[it[2]] +
-        (isAct ? "<span>" + it[1] + "</span>" : "") +
-        "</a>"
-      );
-    })
-    .join("");
+var NAV_ITEMS = [
+  ["beranda", "Beranda", "home"],
+  ["tugas", "Tugas", "tugas"],
+  ["jadwal", "Jadwal", "jadwal"],
+  ["kelas", "Kelas", "kelas"],
+];
+
+function renderNav(active) {
+  var navActive = resolveNavActive(active);
+  return NAV_ITEMS.map(function (it) {
+    var isAct = it[0] === navActive;
+    return (
+      '<a href="#' +
+      it[0] +
+      '" class="nav-item fx-btn' +
+      (isAct ? " active" : "") +
+      '" data-nav="' +
+      it[0] +
+      '" aria-label="' +
+      it[1] +
+      '"' +
+      (isAct ? ' aria-current="page"' : "") +
+      ">" +
+      ICON[it[2]] +
+      '<span class="nav-label">' +
+      it[1] +
+      "</span></a>"
+    );
+  }).join("");
+}
+
+function syncNav(active) {
+  var bottomnav = document.getElementById("bottomnav");
+  if (!bottomnav) return;
+  var navActive = resolveNavActive(active);
+  var links = bottomnav.querySelectorAll(".nav-item");
+  var canUpdate =
+    links.length === NAV_ITEMS.length &&
+    links[0].querySelector(".nav-label") &&
+    links[0].getAttribute("data-nav");
+  if (!canUpdate) {
+    bottomnav.innerHTML = renderNav(active);
+    return;
+  }
+  for (var i = 0; i < links.length; i++) {
+    var link = links[i];
+    var isAct = link.getAttribute("data-nav") === navActive;
+    link.classList.toggle("active", isAct);
+    if (isAct) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
 }
 
 function isExpiredTask(t) {
@@ -3583,7 +3633,7 @@ function render() {
       navWrap.style.display = "block";
       navFade.style.display = "block";
       content.innerHTML = renderSkeletonView(skelHash);
-      bottomnav.innerHTML = renderNav(skelHash);
+      syncNav(skelHash);
     }
     applyTheme(currentTheme);
     return;
@@ -3668,7 +3718,7 @@ function render() {
       activeCardDetail ||
       (hash === "kelas" && (classMembersModalOpen || expiredTasksModalOpen))
   );
-  bottomnav.innerHTML = renderNav(hash);
+  syncNav(hash);
   if (hash !== "kelas") state.toast = "";
   applyTheme(currentTheme);
 }
